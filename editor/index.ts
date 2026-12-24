@@ -3,6 +3,7 @@ import {
   boxAround,
   cellRange,
   centerOf,
+  edgesOf,
   lineFrom,
   mainAxis,
   sharedBox,
@@ -26,6 +27,7 @@ import type {
 } from './easel';
 import { frameOn, LEVEL, type Frame } from './frames';
 import { BLOCK, colliderOf, isPiece, rendererOf, SLOPE, STAIRS, withoutSize } from './pieces';
+import { addSelectTool, type Line } from './select-tool';
 import {
   cutShape,
   isPlainBox,
@@ -47,6 +49,8 @@ import { isLevel, meshOf, trianglesOf, turnNormal, unitSlope, type Triangle } fr
 const MESHES = 'map-prototyper/';
 /** The most that Height can be, in metres. */
 const MAX_HEIGHT = 10;
+/** The box that the mesh of a slope is in. */
+const UNIT: Box = { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] };
 const BLUE = '#4aa3ff';
 const RED = '#ff5a4a';
 
@@ -158,6 +162,27 @@ export function activate(easel: Easel): void {
   function selectedBlocks(): SceneObject[] {
     const blocks = scene.selection.map(blockOf).filter((block) => block !== null);
     return [...new Map(blocks.map((block) => [block.id, block])).values()];
+  }
+
+  function allBlocks(): SceneObject[] {
+    return scene.objects().filter(({ tags }) => tags.includes(BLOCK));
+  }
+
+  /** The lines around a block without its holes, in the world. */
+  function outlineOf(block: SceneObject): Line[] {
+    const inWorld = (id: string, lines: Line[]): Line[] =>
+      lines.map(([a, b]) => [scene.toWorld(id, a), scene.toWorld(id, b)]);
+    const solids = piecesOf(block).map(({ shape }) => shape.base);
+    const boxes = solids.filter(({ round }) => round === null).map(({ box }) => box);
+    const slopes = block.children.filter((id) => scene.get(id)!.tags.includes(SLOPE));
+    const entity = rendererOf(block.components) ? sceneView.entityOf(block.id) : null;
+    const corners = entity ? trianglesOf(entity).flatMap(({ points }) => points) : [];
+    return [
+      ...inWorld(block.id, boxes.length > 0 ? edgesOf(boundsOf(boxes)) : []),
+      ...solids.filter(({ round }) => round !== null).flatMap((s) => inWorld(block.id, linesOf(s))),
+      ...slopes.flatMap((id) => inWorld(id, slopeLines(UNIT, { axis: 2, sign: 1 }))),
+      ...(corners.length > 0 ? edgesOf(boundsAround(corners)) : []),
+    ];
   }
 
   /** The components of a new piece. */
@@ -501,6 +526,8 @@ export function activate(easel: Easel): void {
       },
     });
   }
+
+  addSelectTool(easel, { blockOf, allBlocks, outlineOf });
 
   addFloorTool({
     id: 'block',
@@ -1006,8 +1033,7 @@ export function activate(easel: Easel): void {
     id: 'select-all',
     title: 'Select All Blocks',
     run: () => {
-      const blocks = scene.objects().filter(({ tags }) => tags.includes(BLOCK));
-      scene.select(blocks.map(({ id }) => id));
+      scene.select(allBlocks().map(({ id }) => id));
     },
   });
 }
@@ -1048,6 +1074,18 @@ function mapping(move: (point: Vec3) => Vec3): {
         : {}),
     }),
   };
+}
+
+/** Without a list of boxes, of which a large mesh would have too many. */
+function boundsAround(points: readonly Vec3[]): Box {
+  const [min, max]: [Vec3, Vec3] = [[...points[0]!], [...points[0]!]];
+  for (const point of points) {
+    for (const axis of [0, 1, 2] as const) {
+      min[axis] = Math.min(min[axis], point[axis]);
+      max[axis] = Math.max(max[axis], point[axis]);
+    }
+  }
+  return { min, max };
 }
 
 function plus(a: Readonly<Vec3>, b: Readonly<Vec3>): Vec3 {
