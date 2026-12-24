@@ -17,6 +17,8 @@ folder, then **Import** and **Allow**.
 | Add a slope       | **Slope** (`Shift+T`), then drag from one surface to a higher or lower one                                                             |
 | Cut a hole        | **Cut Out** (`Shift+B`), then drag on the side of a block, cylinder or stairs. The wheel changes **Depth** meanwhile                   |
 | Cut a round hole  | **Round Cut Out** (`Shift+C`), then drag from its middle to its edge. The wheel changes **Depth** too                                  |
+| Select            | **Select** (`Q`), then click something that you made, or drag a rectangle over several. `Ctrl` adds or removes                         |
+| Change sizes      | Select one or more, then set **Height**, **Radius** and such in the Inspector                                                          |
 | Close the holes   | Select blocks or cylinders, then **Fill Cutouts**                                                                                      |
 | Make one mesh     | Select one or more blocks, cylinders, stairs and slopes, or their parent, then **Combine into One Mesh**                               |
 | Set size and such | The tab **Map Prototyper** at the right edge of the Scene view (`N`)                                                                   |
@@ -28,7 +30,31 @@ right-click menu of objects and in **Packages ▸ Map Prototyper**.
 
 Turn the mouse wheel while you drag a block or cylinder: each notch makes it one cell of the
 **Grid** higher or lower, from one cell to 10 m. This is **Height** in the tab, so it stays for the next blocks too, also
-if you cancel the drag. Blocks that are already there keep their height.
+if you cancel the drag. It does not change blocks that are already there; the Inspector does.
+
+## Changing what is there
+
+**Select** picks whole blocks, cylinders, stairs and slopes, where a click without it picks one of
+their pieces. The section **Map Object** in the Inspector then has their sizes, material and collision.
+Drag a slider, or type a number, which can also be more than the slider goes to.
+
+With several selected, it has the sizes that all of them have, and a change goes to every one: select
+all walls of a house and set **Height** once. **—** means that they differ. All changes until you let go
+of the slider or leave the field are one step to undo.
+
+| Of             | Sizes                                                                    | What stays in place       |
+| -------------- | ------------------------------------------------------------------------ | ------------------------- |
+| Block          | **Width** along its X, **Height**, **Depth** along its Z                 | The bottom and the middle |
+| Cylinder, pipe | **Radius**, **Height**                                                   | The bottom and the middle |
+| Stairs         | **Width**, **Height**, **Step Height**, **Step Depth**, **Solid Stairs** | The bottom and upper edge |
+| Slope          | **Width**, **Height**, **Length**                                        | The bottom and upper edge |
+
+Holes keep their size and place, so a door stays as it is when its wall gets higher. Parts that
+a smaller size leaves out are gone once you let go. A cylinder or wall with a round hole can need
+another mesh, and is only an outline until then.
+
+Another **Step Height** changes how many steps there are, and not how high the stairs go. Stairs with
+cutouts and what was combined into one mesh have no sizes any more.
 
 ## Cutouts
 
@@ -95,7 +121,8 @@ back, and leaves the file.
 
 A block is an object with the tag `map-block`. Its children are cubes with colliders, or meshes where something is round, so scenes and
 games need nothing of this package. Cutting replaces a cube by the smaller ones around the hole. Stairs
-have a cube for each step, and also the tag `map-stairs`. All slopes share one mesh,
+have a cube for each step, and also the tag `map-stairs`. Another one, such as `map-steps +x 0.2`,
+remembers where they go up and the **Step Height** that was asked for. All sizes are read from the pieces. All slopes share one mesh,
 `map-prototyper/Slope Piece.mesh.glb`.
 
 All cylinders share a mesh too, `map-prototyper/Cylinder Piece.mesh.glb`. A round hole in a block leaves
@@ -105,6 +132,12 @@ piece, such as `map-cut y …`, remember its cuts, so that it can be cut again o
 collider with the shape **Triangle Mesh**.
 
 - [`editor/index.ts`](editor/index.ts) has the tools, sections and commands.
+- [`editor/select-tool.ts`](editor/select-tool.ts) has the tool **Select**, and
+  [`editor/marquee.ts`](editor/marquee.ts) finds out what its rectangle touches.
+- [`editor/properties.ts`](editor/properties.ts) has the fields in the Inspector, and
+  [`editor/edits.ts`](editor/edits.ts) changes the pieces for them.
+- [`editor/forms.ts`](editor/forms.ts) has the sizes of each kind of object, and what they change.
+- [`editor/pieces.ts`](editor/pieces.ts) has the tags, and what tells pieces apart.
 - [`editor/boxes.ts`](editor/boxes.ts) has the geometry of blocks.
 - [`editor/solids.ts`](editor/solids.ts) makes the surface of cylinders, and of what has round holes.
 - [`editor/frames.ts`](editor/frames.ts) turns what is made for the ground so that it stands on a wall.
