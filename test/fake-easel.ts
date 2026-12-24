@@ -2,7 +2,9 @@ import { Quat, Vec3 as Vector } from 'playcanvas';
 import type {
   CommandOptions,
   ComponentData,
+  ControlOptions,
   Easel,
+  InspectorSectionOptions,
   MeshData,
   NewObject,
   SceneObject,
@@ -12,16 +14,74 @@ import type {
 
 type Stored = { -readonly [K in keyof SceneObject]: SceneObject[K] };
 
+/** As much of an element as this package needs, because tests have no page. */
+export class FakeElement {
+  readonly style: Record<string, string> = {};
+  children: FakeElement[] = [];
+  textContent = '';
+  disabled = false;
+  private readonly listeners = new Map<string, ((event: object) => void)[]>();
+
+  append(...elements: FakeElement[]): void {
+    this.children.push(...elements);
+  }
+  replaceChildren(...elements: FakeElement[]): void {
+    this.children = elements;
+  }
+  remove(): void {}
+  querySelector(): null {
+    return null;
+  }
+  addEventListener(event: string, listener: (event: object) => void): void {
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener]);
+  }
+  /** Calls the listeners of this element and all in it. */
+  fire(event: string): void {
+    this.listeners.get(event)?.forEach((listener) => listener({ target: this }));
+    this.children.forEach((child) => child.fire(event));
+  }
+}
+
 /**
  * As much of Easel as the commands of this package need: a scene without a view.
  * @param stored The settings that the user had before.
  */
 export function createFakeEasel(stored: object = {}) {
-  const objects = new Map<string, Stored>();
+  let objects = new Map<string, Stored>();
   const commands = new Map<string, CommandOptions>();
   const tools = new Map<string, ToolOptions>();
   const written: { path: string; mesh: MeshData }[] = [];
+  const sections = new Map<string, InspectorSectionOptions>();
+  /** The controls that were made last, by their labels. */
+  const controls = new Map<string, { value: unknown; onChange?(value: never): void }>();
   let selection: readonly string[] = [];
+
+  /** The steps that can be undone, and what was there before them. */
+  const steps: { label: string; before: Map<string, Stored> }[] = [];
+  let depth = 0;
+  const beginStep = (label: string) => {
+    const before = structuredClone(objects);
+    if (depth++ === 0) steps.push({ label, before });
+    const end = (): void => void depth--;
+    return { end, cancel: () => (end(), (objects = before), changed()) };
+  };
+  const listeners = new Set<() => void>();
+  let isWaiting = false;
+  const changed = (): void => {
+    if (isWaiting) return;
+    isWaiting = true;
+    queueMicrotask(() => {
+      isWaiting = false;
+      listeners.forEach((listener) => listener());
+    });
+  };
+  const inStep = <T>(label: string, change: () => T): T => {
+    const step = beginStep(label);
+    const result = change();
+    step.end();
+    changed();
+    return result;
+  };
 
   const find = (id: string): Stored => {
     const object = objects.get(id);
@@ -73,6 +133,11 @@ export function createFakeEasel(stored: object = {}) {
   };
 
   const nothing = { remove: () => undefined };
+  const control = (label: string, options: ControlOptions<unknown>) => {
+    const field = { ...options, element: new FakeElement() };
+    controls.set(label, field);
+    return field;
+  };
   const easel = {
     scene: {
       objects: () => [...objects.values()].map((object) => ({ ...object })),
@@ -81,21 +146,27 @@ export function createFakeEasel(stored: object = {}) {
         return selection;
       },
       select: (ids: readonly string[]) => (selection = ids),
-      create,
-      delete: (ids: readonly string[]) => ids.forEach(remove),
-      update: (changes: Parameters<Easel['scene']['update']>[0]) => {
-        for (const { id, components = [], removeComponents = [], ...fields } of changes) {
-          const object = Object.assign(find(id), fields);
-          const all = new Map(object.components.map((c): [string, ComponentData] => [c.type, c]));
-          for (const type of removeComponents) all.delete(type);
-          for (const c of components) all.set(c.type, { ...all.get(c.type), ...c });
-          object.components = [...all.values()];
-        }
-      },
-      step: (_label: string, change: () => unknown) => change(),
+      create: (list: readonly NewObject[], parent: string | null = null) =>
+        inStep('Create', () => create(list, parent)),
+      delete: (ids: readonly string[]) => inStep('Delete', () => ids.forEach(remove)),
+      update: (changes: Parameters<Easel['scene']['update']>[0]) =>
+        inStep('Edit', () => {
+          for (const { id, components = [], removeComponents = [], ...fields } of changes) {
+            const object = Object.assign(find(id), fields);
+            const all = new Map(object.components.map((c): [string, ComponentData] => [c.type, c]));
+            for (const type of removeComponents) all.delete(type);
+            for (const c of components) all.set(c.type, { ...all.get(c.type), ...c });
+            object.components = [...all.values()];
+          }
+        }),
+      step: inStep,
+      beginStep,
       toWorld,
       toLocal,
-      on: () => nothing,
+      on: (event: string, listener: () => void) => {
+        if (event === 'changed') listeners.add(listener);
+        return { remove: () => listeners.delete(listener) };
+      },
     },
     sceneView: {
       addTool: (tool: ToolOptions) => {
@@ -103,9 +174,18 @@ export function createFakeEasel(stored: object = {}) {
         return nothing;
       },
       addSection: () => nothing,
+      addDrawing: () => nothing,
       entityOf: () => null,
+      /** From the front, with 100 pixels for a metre. */
+      toScreen: ([x, y]: Vec3) => ({ x: x * 100, y: -y * 100 }),
+      element: new FakeElement(),
     },
-    inspector: { addSection: () => nothing },
+    inspector: {
+      addSection: (section: InspectorSectionOptions) => {
+        sections.set(section.id, section);
+        return nothing;
+      },
+    },
     commands: {
       add: (command: CommandOptions) => {
         commands.set(command.id, command);
@@ -117,8 +197,49 @@ export function createFakeEasel(stored: object = {}) {
       writeMesh: async (path: string, mesh: MeshData) => void written.push({ path, mesh }),
     },
     storage: { get: () => stored, set: () => undefined },
-    ui: {},
+    ui: {
+      number: control,
+      checkbox: control,
+      note: (text: string) => Object.assign(new FakeElement(), { textContent: text }),
+      button: (label: string) => Object.assign(new FakeElement(), { textContent: label }),
+      buttons: () => new FakeElement(),
+      row: (_label: string, element: FakeElement) => element,
+    },
     notify: () => undefined,
+    onStop: () => undefined,
   } as unknown as Easel;
-  return { easel, commands, tools, written };
+  const undo = (): void => {
+    objects = steps.pop()!.before;
+    changed();
+  };
+
+  /** Shows the section of the Inspector for what is selected. */
+  function inspect() {
+    const chosen = selection.map((id) => easel.scene.get(id)!);
+    const section = sections.get('block')!;
+    if (!section.when!(chosen)) return null;
+    controls.clear();
+    const element = new FakeElement();
+    const close = section.mount(element as unknown as HTMLElement, chosen) as () => void;
+    const textOf = (inside: FakeElement): string[] =>
+      [inside.textContent, ...inside.children.flatMap(textOf)].filter(Boolean);
+    return {
+      close,
+      labels: () => [...controls.keys()],
+      value: (label: string) => controls.get(label)!.value,
+      text: () => textOf(element).join('|'),
+      /** Types or drags to a value, without letting go. */
+      drag: (label: string, value: unknown) => {
+        const field = controls.get(label)!;
+        field.value = value;
+        field.onChange!(value as never);
+      },
+      /** Lets go, and waits until files are written. */
+      release: async () => {
+        element.fire('change');
+        await new Promise((resolve) => setTimeout(resolve));
+      },
+    };
+  }
+  return { easel, commands, tools, written, steps, undo, inspect };
 }

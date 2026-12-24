@@ -160,7 +160,12 @@ export function tagsOf(shape: Shape): string[] {
 
 /** Whether these are tags of a piece that is not just a box. */
 export function hasShape(tags: readonly string[]): boolean {
-  return tags.some((tag) => tag === CYLINDER || tag.startsWith(`${CUT} `));
+  return tags.some(isShapeTag);
+}
+
+/** Whether `tagsOf` made this tag, and not the user. */
+export function isShapeTag(tag: string): boolean {
+  return tag === CYLINDER || tag.startsWith(`${CUT} `);
 }
 
 export function shapeFrom(tags: readonly string[], box: Box): Shape {

@@ -12,7 +12,18 @@ import {
   type Axis,
   type Box,
 } from './boxes';
-import { planClimb, slopeBox, slopeLines, stepsOf, turnOf, widthOf, type Climb } from './climbs';
+import {
+  isStepsTag,
+  planClimb,
+  slopeBox,
+  slopeLines,
+  stepsOf,
+  stepsTagOf,
+  turnOf,
+  widthOf,
+  type Climb,
+  type StepSize,
+} from './climbs';
 import { circleRange, deeper, holeOf, type Cut } from './cuts';
 import type {
   ComponentData,
@@ -25,8 +36,10 @@ import type {
   ToolPointer,
   Vec3,
 } from './easel';
+import { createEdits, type Piece } from './edits';
 import { frameOn, LEVEL, type Frame } from './frames';
 import { BLOCK, colliderOf, isPiece, rendererOf, SLOPE, STAIRS, withoutSize } from './pieces';
+import { mountProperties } from './properties';
 import { addSelectTool, type Line } from './select-tool';
 import {
   cutShape,
@@ -66,14 +79,6 @@ const STAIRS_ICON =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M1.5 13.5h13v-11h-3.25v2.75H8V8H4.75v2.75H1.5z"/></svg>';
 const SLOPE_ICON =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M1.5 13.5h13v-10z"/></svg>';
-
-/** One of the shapes that a block is made of. */
-interface Piece {
-  id: string;
-  /** In the space of the block. */
-  shape: Shape;
-  components: ComponentData[];
-}
 
 /** A cut that is dragged, and where. */
 interface DraggedCut extends Cut {
@@ -426,7 +431,9 @@ export function activate(easel: Easel): void {
           scene.update([{ id, tags: tags.filter((tag) => tag !== BLOCK), removeComponents }]);
         }
       }
-      const tags = [...new Set([...target.tags, BLOCK])].filter((tag) => tag !== STAIRS);
+      const tags = [...new Set([...target.tags, BLOCK])].filter(
+        (tag) => tag !== STAIRS && !isStepsTag(tag),
+      );
       scene.update([{ id: target.id, tags, components }]);
       scene.select([target.id]);
     });
@@ -702,13 +709,18 @@ export function activate(easel: Easel): void {
     },
     add: (climb) => {
       const steps = newSteps(climb).map((box): Solid => ({ box, round: null }));
-      addBlock('Stairs', steps, { tags: [STAIRS] }).catch(tell);
+      const tags = [STAIRS, stepsTagOf(climb, stepSize())];
+      addBlock('Stairs', steps, { tags }).catch(tell);
     },
   });
 
   function newSteps(climb: Climb): Box[] {
+    return stepsOf(climb, stepSize());
+  }
+
+  function stepSize(): StepSize {
     const { stepHeight, stepDepth, solid } = settings;
-    return stepsOf(climb, { height: stepHeight, depth: stepDepth, solid });
+    return { height: stepHeight, depth: stepDepth, solid };
   }
 
   addClimbTool({
@@ -847,20 +859,7 @@ export function activate(easel: Easel): void {
     id: 'blocks',
     title: 'Blocks',
     mount: (element) => {
-      const material = ui.button(materialName(), () => {
-        const { left, bottom } = material.getBoundingClientRect();
-        const choose = (path: string) => () => {
-          change({ material: path });
-          material.textContent = materialName();
-        };
-        const paths = easel.assets.list().map(({ path }) => path);
-        ui.menu(left, bottom + 2, [
-          { label: 'Default', run: choose('') },
-          ...paths
-            .filter((path) => path.endsWith('.material.json'))
-            .map((path) => ({ label: path.replace('.material.json', ''), run: choose(path) })),
-        ]);
-      });
+      const material = materialButton(settings.material, (path) => change({ material: path }));
       const height = ui.number('Height', {
         value: settings.height,
         min: 0.1,
@@ -896,8 +895,25 @@ export function activate(easel: Easel): void {
     },
   });
 
-  function materialName(): string {
-    return settings.material.split('/').at(-1)?.replace('.material.json', '') || 'Default';
+  /** @param value The path of a material, empty for the default one, or null for different ones. */
+  function materialButton(value: string | null, choose: (path: string) => void): HTMLElement {
+    const nameOfMaterial = (path: string): string =>
+      path.split('/').at(-1)!.replace('.material.json', '') || 'Default';
+    const button = ui.button(value === null ? '—' : nameOfMaterial(value), () => {
+      const { left, bottom } = button.getBoundingClientRect();
+      const take = (path: string) => () => {
+        button.textContent = nameOfMaterial(path);
+        choose(path);
+      };
+      const paths = easel.assets.list().map(({ path }) => path);
+      ui.menu(left, bottom + 2, [
+        { label: 'Default', run: take('') },
+        ...paths
+          .filter((path) => path.endsWith('.material.json'))
+          .map((path) => ({ label: path.replace('.material.json', ''), run: take(path) })),
+      ]);
+    });
+    return button;
   }
 
   sceneView.addSection({
@@ -975,45 +991,54 @@ export function activate(easel: Easel): void {
     return () => listeners.forEach((listener) => listener.remove());
   }
 
+  const edits = createEdits(easel, {
+    blockOf,
+    piecesOf,
+    pieceFrom,
+    meshPathOf,
+    writeMeshes,
+    changeBlocks,
+  });
+  sceneView.addDrawing(edits.draw);
+
   easel.inspector.addSection({
     id: 'block',
-    title: 'Map Block',
-    when: (objects) => objects.length === 1 && blockOf(objects[0]!.id) !== null,
-    mount: (element, [object]) => {
-      const text = ui.note('');
-      const update = (): void => {
-        const block = blockOf(object!.id);
-        if (!block) return;
-        const mesh = rendererOf(block.components)?.['mesh'];
-        if (typeof mesh === 'string') {
-          text.textContent = `One mesh: ${mesh}`;
-          return;
-        }
-        const pieces = piecesOf(block);
-        if (pieces.length === 0) {
-          text.textContent = 'A slope';
-          return;
-        }
-        const size = sizeOf(boundsOf(pieces.map(({ shape }) => shape.base.box))).join(' × ');
-        const form = pieces.some(({ shape }) => shape.base.round !== null) ? 'cylinder' : 'box';
-        const cuts = pieces.reduce((sum, { shape }) => sum + shape.cuts.length, 0);
-        const count = pieces.length === 1 ? `one ${form}` : `${pieces.length} pieces`;
-        const holes =
-          pieces.length > 1 || cuts === 0
-            ? ''
-            : ` with ${cuts} ${cuts === 1 ? 'cutout' : 'cutouts'}`;
-        text.textContent = `${size} m, made of ${count}${holes}`;
-      };
-      element.append(text);
-      update();
-      const listener = scene.on('changed', update);
+    title: 'Map Object',
+    when: (objects) => objects.every(({ id }) => blockOf(id) !== null),
+    mount: (element, objects) => {
+      // Of each piece that is selected, the whole block. It stays the same if a piece goes away.
+      const ids = [...new Set(objects.map(({ id }) => blockOf(id)!.id))];
+      const removeProperties = mountProperties(easel, edits, element, {
+        blocks: () => ids.map((id) => scene.get(id)).filter((block) => block !== null),
+        materialButton,
+        describe,
+      });
       const removeActions = mountActions(element);
       return () => {
-        listener.remove();
+        removeProperties();
         removeActions();
       };
     },
   });
+
+  /** What a block is made of, which its sizes do not tell. */
+  function describe(block: SceneObject): string {
+    const { kind, sizes, steps } = edits.valuesOf(block);
+    if (kind === 'mesh') return `One mesh: ${rendererOf(block.components)!['mesh']}`;
+    if (kind === 'slope') {
+      const angle = (Math.atan2(sizes.height!, sizes.length!) * 180) / Math.PI;
+      return `A slope of ${Math.round(angle)}°`;
+    }
+    if (kind === 'stairs') {
+      const height = Math.round((sizes.height! / steps!) * 1000) / 1000;
+      return `Stairs with ${steps} ${steps === 1 ? 'step' : 'steps'}, each ${height} m high`;
+    }
+    const pieces = piecesOf(block);
+    if (pieces.length !== 1) return `Made of ${pieces.length} pieces`;
+    const { base, cuts } = pieces[0]!.shape;
+    const holes = cuts.length === 1 ? 'one cutout' : `${cuts.length} cutouts`;
+    return `One ${base.round === null ? 'box' : 'cylinder'}${cuts.length > 0 ? ` with ${holes}` : ''}`;
+  }
 
   easel.commands.add({
     id: 'fill',
