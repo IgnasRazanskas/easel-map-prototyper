@@ -1,0 +1,44 @@
+{
+  "name": "map-prototyper",
+  "displayName": "Map Prototyper",
+  "description": "Blocks out maps right in the Scene view.\nDrag blocks on the ground or on each other, cut doors, windows and holes into them, and join them with stairs and slopes. Combine what is done into one mesh. Everything it makes is made of ordinary objects, so a game needs nothing of this package.",
+  "version": "1.1.0",
+  "keywords": [
+    "map",
+    "level design",
+    "blockout",
+    "prototype",
+    "stairs",
+    "editor"
+  ],
+  "thumbnail": "images/thumbnail.png",
+  "screenshots": [
+    {
+      "image": "images/blocks.png",
+      "caption": "Dragging a block, with its size next to it"
+    },
+    {
+      "image": "images/cutout.png",
+      "caption": "Cutting a door in a wall"
+    },
+    {
+      "image": "images/stairs.png",
+      "caption": "Stairs from the ground to the edge of a block, with a slope beside it"
+    },
+    {
+      "image": "images/wall.png",
+      "caption": "A wall with a door and a window, made of ordinary boxes"
+    }
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "playcanvas": "^2.24.4",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}
