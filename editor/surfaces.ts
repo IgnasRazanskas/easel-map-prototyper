@@ -2,11 +2,17 @@ import type { Entity, Mesh } from 'playcanvas';
 import type { Axis, Box } from './boxes';
 import type { MeshData, Vec3 } from './easel';
 
+type Three<T> = [T, T, T];
+
 /** Its corners go counterclockwise, seen from its front. */
 export interface Triangle {
-  points: [Vec3, Vec3, Vec3];
+  points: Three<Vec3>;
   /** The slot of its material. */
   slot: number;
+  /** One for each corner, on round sides, which look smooth. */
+  normals?: Three<Vec3>;
+  /** Where an image is on it. By default it repeats once a metre. */
+  uvs?: Three<[number, number]>;
 }
 
 export interface SlotBox {
@@ -19,7 +25,14 @@ const NEAR = 1e-3;
 
 // --- Reading ----------------------------------------------------------------------------------------
 
-const shapes = new WeakMap<Mesh, { positions: number[]; indices: number[] }>();
+interface MeshShape {
+  positions: number[];
+  indices: number[];
+  normals: number[];
+  uvs: number[];
+}
+
+const shapes = new WeakMap<Mesh, MeshShape>();
 
 /** The triangles that an entity draws, in the world. */
 export function trianglesOf(entity: Entity): Triangle[] {
@@ -27,21 +40,36 @@ export function trianglesOf(entity: Entity): Triangle[] {
     if (!mesh) return [];
     let shape = shapes.get(mesh);
     if (!shape) {
-      shape = { positions: [], indices: [] };
+      shape = { positions: [], indices: [], normals: [], uvs: [] };
       mesh.getPositions(shape.positions);
       mesh.getIndices(shape.indices);
+      mesh.getNormals(shape.normals);
+      mesh.getUvs(0, shape.uvs);
       shapes.set(mesh, shape);
     }
-    const { positions, indices } = shape;
+    const { positions, indices, normals, uvs } = shape;
     const m = node.getWorldTransform().data;
     const point = (index: number): Vec3 => {
       const [x, y, z] = [0, 1, 2].map((i) => positions[index * 3 + i]!) as Vec3;
       return [0, 1, 2].map((i) => m[i]! * x + m[i + 4]! * y + m[i + 8]! * z + m[i + 12]!) as Vec3;
     };
+    const columns = [0, 4, 8].map((i): Vec3 => [m[i]!, m[i + 1]!, m[i + 2]!]) as Three<Vec3>;
+    const vectorOf = (list: number[], index: number): Vec3 =>
+      [0, 1, 2].map((i) => list[index * 3 + i]!) as Vec3;
     const triangles: Triangle[] = [];
     for (let i = 0; i + 2 < indices.length; i += 3) {
-      const points = [indices[i]!, indices[i + 1]!, indices[i + 2]!].map(point);
-      triangles.push({ points: points as Triangle['points'], slot });
+      const corners: Three<number> = [indices[i]!, indices[i + 1]!, indices[i + 2]!];
+      const triangle: Triangle = { points: corners.map(point) as Three<Vec3>, slot };
+      triangles.push(triangle);
+      if (normals.length === 0 || uvs.length === 0) continue;
+      const face = normalOf(corners.map((index) => vectorOf(positions, index)) as Three<Vec3>);
+      const own = corners.map((index) => vectorOf(normals, index));
+      // Flat ones do without, and get an image that fits to what is around them.
+      if (own.every((normal) => dotOf(normal, face) > 0.9999)) continue;
+      triangle.normals = own.map((normal) => turnNormal(normal, columns)) as Three<Vec3>;
+      triangle.uvs = corners.map((index) => [uvs[index * 2]!, uvs[index * 2 + 1]!]) as Three<
+        [number, number]
+      >;
     }
     return triangles;
   });
@@ -205,20 +233,30 @@ function alignCorners(boxes: readonly SlotBox[]): SlotBox[] {
 }
 
 /**
- * A mesh of triangles, with images that repeat once a metre on every side.
+ * A mesh of triangles, with images that repeat once a metre on every flat side.
+ * @param shift Moves the images on flat sides, for meshes with their middle at the origin.
  * @returns It with the slots that are used, as the mesh counts them without the others.
  */
-export function meshOf(triangles: readonly Triangle[]): { mesh: MeshData; slots: number[] } {
+export function meshOf(
+  triangles: readonly Triangle[],
+  shift = 0,
+): { mesh: MeshData; slots: number[] } {
   const slots = [...new Set(triangles.map(({ slot }) => slot))].sort((a, b) => a - b);
-  const corners = triangles.flatMap(({ points }) => {
-    const [right, up] = imageAxes(normalOf(points));
-    // Images start at the top, so their second number goes down.
-    return points.map((point) => ({ point, uv: [dot(point, right), -dot(point, up)] }));
+  const corners = triangles.flatMap(({ points, normals, uvs }) => {
+    const face = normalOf(points);
+    const [right, up] = imageAxes(face);
+    return points.map((point, i) => ({
+      point,
+      normal: normals?.[i] ?? face,
+      // Images start at the top, so their second number goes down.
+      uv: uvs?.[i] ?? [dotOf(point, right) + shift, shift - dotOf(point, up)],
+    }));
   });
   return {
     mesh: {
       positions: corners.flatMap(({ point }) => point),
       indices: corners.map((_, i) => i),
+      normals: corners.flatMap(({ normal }) => normal),
       uvs: corners.flatMap(({ uv }) => uv),
       slots: triangles.map(({ slot }) => slots.indexOf(slot)),
     },
@@ -236,7 +274,7 @@ function imageAxes(normal: Vec3): [Vec3, Vec3] {
       [0, 0, y > 0 ? -1 : 1],
     ];
   const right: Vec3 = [z / length, 0, -x / length];
-  return [right, cross(normal, right)];
+  return [right, crossOf(normal, right)];
 }
 
 /** A slope of 1 × 1 × 1 around the origin, which rises towards +Z. */
@@ -258,8 +296,19 @@ export function unitSlope(): Triangle[] {
   return all.map((points) => ({ points, slot: 0 }));
 }
 
+/**
+ * Turns a normal like the triangle that it is on.
+ * @param columns Where the three axes go, with their length.
+ */
+export function turnNormal(normal: Vec3, [x, y, z]: Readonly<Three<Vec3>>): Vec3 {
+  const [a, b, c] = [crossOf(y, z), crossOf(z, x), crossOf(x, y)];
+  const turned = [0, 1, 2].map((i) => a[i]! * normal[0] + b[i]! * normal[1] + c[i]! * normal[2]);
+  const length = Math.hypot(...turned) || 1;
+  return turned.map((value) => value / length) as Vec3;
+}
+
 function normalOf([a, b, c]: Triangle['points']): Vec3 {
-  const normal = cross(
+  const normal = crossOf(
     [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
     [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
   );
@@ -267,10 +316,10 @@ function normalOf([a, b, c]: Triangle['points']): Vec3 {
   return [normal[0] / length, normal[1] / length, normal[2] / length];
 }
 
-function cross([ax, ay, az]: Vec3, [bx, by, bz]: Vec3): Vec3 {
+export function crossOf([ax, ay, az]: Vec3, [bx, by, bz]: Vec3): Vec3 {
   return [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
 }
 
-function dot(a: Vec3, b: Vec3): number {
+export function dotOf(a: Readonly<Vec3>, b: Readonly<Vec3>): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
