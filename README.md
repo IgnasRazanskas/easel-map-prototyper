@@ -9,17 +9,17 @@ slopes, and combine what is done into one mesh.
 To install it, open **Packages** in the Project panel of Easel, choose **Add from Folder…** and this
 folder, then **Import** and **Allow**.
 
-| Do                | How                                                                                                                               |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Add a block       | **Block** (`B`), then drag on the ground or on top of something. The wheel changes **Height** meanwhile                           |
-| Add a cylinder    | **Cylinder** (`C`), then drag from its middle to its edge, on the ground or on top of something. The wheel changes **Height** too |
-| Add stairs        | **Stairs** (`T`), then drag from one surface to a higher or lower one                                                             |
-| Add a slope       | **Slope** (`Shift+T`), then drag from one surface to a higher or lower one                                                        |
-| Cut a hole        | **Cut Out** (`Shift+B`), then drag on the side of a block, cylinder or stairs. The wheel changes **Depth** meanwhile              |
-| Cut a round hole  | **Round Cut Out** (`Shift+C`), then drag from its middle to its edge. The wheel changes **Depth** too                             |
-| Close the holes   | Select blocks or cylinders, then **Fill Cutouts**                                                                                 |
-| Make one mesh     | Select one or more blocks, cylinders, stairs and slopes, or their parent, then **Combine into One Mesh**                          |
-| Set size and such | The tab **Map Prototyper** at the right edge of the Scene view (`N`)                                                              |
+| Do                | How                                                                                                                                    |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Add a block       | **Block** (`B`), then drag on the ground or on top of something. The wheel changes **Height** meanwhile                                |
+| Add a cylinder    | **Cylinder** (`C`), then drag from its middle to its edge, on the ground or on any side of something. The wheel changes **Height** too |
+| Add stairs        | **Stairs** (`T`), then drag from one surface to a higher or lower one                                                                  |
+| Add a slope       | **Slope** (`Shift+T`), then drag from one surface to a higher or lower one                                                             |
+| Cut a hole        | **Cut Out** (`Shift+B`), then drag on the side of a block, cylinder or stairs. The wheel changes **Depth** meanwhile                   |
+| Cut a round hole  | **Round Cut Out** (`Shift+C`), then drag from its middle to its edge. The wheel changes **Depth** too                                  |
+| Close the holes   | Select blocks or cylinders, then **Fill Cutouts**                                                                                      |
+| Make one mesh     | Select one or more blocks, cylinders, stairs and slopes, or their parent, then **Combine into One Mesh**                               |
+| Set size and such | The tab **Map Prototyper** at the right edge of the Scene view (`N`)                                                                   |
 
 **Fill Cutouts** and **Combine into One Mesh** are in the tab, in the Inspector of a block, in the
 right-click menu of objects and in **Packages ▸ Map Prototyper**.
@@ -48,8 +48,13 @@ grid and halfway between them, and holes also snap to the middle of what they ar
 by one cell at a time.
 
 To make a pipe, drag a cylinder, then use **Round Cut Out** from the middle of its top. For a thinner
-wall, make the **Grid** smaller first. Cylinders stand upright; turn them with the Rotate tool to lay a
-pipe down. Turned ones can still be cut.
+wall, make the **Grid** smaller first.
+
+Cylinders point away from the face that you drag them on: up from the ground, sideways from a wall, and
+tilted from a slope. **Height** is then how far they stick out. Next to the axes of a round side they go
+straight along the axis, so that pipes meet at right angles. Turn off **Cylinders Follow Faces** in the
+tab to always get upright ones, which then only stand on the ground and on level faces. Turned cylinders
+can be cut like others.
 
 Both kinds of cutout also go into the round side of a cylinder, along the nearest of its axes, for a
 door in a tower or a place where pipes meet. Nothing is left in front of a hole there. On the inside of
@@ -102,6 +107,7 @@ collider with the shape **Triangle Mesh**.
 - [`editor/index.ts`](editor/index.ts) has the tools, sections and commands.
 - [`editor/boxes.ts`](editor/boxes.ts) has the geometry of blocks.
 - [`editor/solids.ts`](editor/solids.ts) makes the surface of cylinders, and of what has round holes.
+- [`editor/frames.ts`](editor/frames.ts) turns what is made for the ground so that it stands on a wall.
 - [`editor/cuts.ts`](editor/cuts.ts) finds out what a cutout takes away.
 - [`editor/climbs.ts`](editor/climbs.ts) finds out where stairs and slopes go.
 - [`editor/surfaces.ts`](editor/surfaces.ts) reads the triangles in the scene and makes the combined mesh.
