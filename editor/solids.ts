@@ -26,7 +26,7 @@ const SIDES = 32;
 const NEAR = 1e-6;
 const CUT = 'map-cut';
 /** Marks the pieces that are cylinders, or were before they were cut. */
-export const CYLINDER = 'map-cylinder';
+const CYLINDER = 'map-cylinder';
 
 export const isPlainBox = ({ base, cuts }: Shape): boolean =>
   base.round === null && cuts.length === 0;
@@ -401,20 +401,26 @@ function carve(
   counts: { along: boolean; against: boolean },
 ): Corner[][] {
   const { normal } = planeOf(corners);
+  const across: Plane[] = [];
+  for (const plane of solid) {
+    if (!isOn(corners, plane)) across.push(plane);
+    else if (!(dotOf(normal, plane.normal) > 0 ? counts.along : counts.against)) return [corners];
+  }
+  const inside = keepInside(corners, across);
+  if (!inside) return [corners];
+  // Splitting along the planes that are not at the edge of the hole would only make more faces.
+  const edges = across.filter(
+    (plane) => inside.filter((corner) => isOn([corner], plane)).length > 1,
+  );
   const parts: Corner[][] = [];
   let rest = corners;
-  for (const plane of solid) {
-    if (isOn(corners, plane)) {
-      if (dotOf(normal, plane.normal) > 0 ? counts.along : counts.against) continue;
-      return [corners];
-    }
+  for (const plane of edges) {
     const [front, back] = split(rest, plane);
-    // Without anything inside, it stays in one part.
-    if (!back) return [corners];
     if (front) parts.push(front);
+    if (!back) break;
     rest = back;
   }
-  return areaOf(rest) < 1e-10 ? [corners] : parts;
+  return parts;
 }
 
 /** The part of a face inside a convex solid. Null if there is none, or only on its outside. */
