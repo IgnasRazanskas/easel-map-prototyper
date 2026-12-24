@@ -1,7 +1,7 @@
 {
   "name": "map-prototyper",
   "displayName": "Map Prototyper",
-  "description": "Blocks out maps right in the Scene view.\nDrag blocks on the ground or on each other, cut doors, windows and holes into them, and join them with stairs and slopes. Combine what is done into one mesh. Everything it makes is made of ordinary objects, so a game needs nothing of this package.",
+  "description": "Blocks out maps right in the Scene view.\nDrag blocks and cylinders on the ground or on each other, cut doors, windows and round holes into them, make pipes, and join them with stairs and slopes. Combine what is done into one mesh. Everything it makes is made of ordinary objects, so a game needs nothing of this package.",
   "version": "1.1.0",
   "keywords": [
     "map",
@@ -9,6 +9,7 @@
     "blockout",
     "prototype",
     "stairs",
+    "pipes",
     "editor"
   ],
   "thumbnail": "images/thumbnail.png",
@@ -24,6 +25,10 @@
     {
       "image": "images/stairs.png",
       "caption": "Stairs from the ground to the edge of a block, with a slope beside it"
+    },
+    {
+      "image": "images/pipes.png",
+      "caption": "A pipe with a hole in its side, and a wall with a round window"
     },
     {
       "image": "images/wall.png",
