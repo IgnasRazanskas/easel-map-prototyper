@@ -11,6 +11,7 @@ import {
   subtract,
   type Box,
 } from '../editor/boxes';
+import { holeOf, type Cut } from '../editor/cuts';
 import { planClimb, slopeBox, slopeLines, stepsOf, turnOf, widthOf } from '../editor/climbs';
 import {
   isLevel,
@@ -90,6 +91,44 @@ const enclosed = (triangles: readonly Triangle[]): number =>
     return sum + volume / 6;
   }, 0);
 const outside = (...boxes: Box[]): Triangle[] => outsideOf(boxes.map((box) => ({ box, slot: 0 })));
+
+describe('cutouts', () => {
+  /** Four steps towards +X, each 0.2 high and 0.5 deep, and 2 wide. */
+  const stairs = [1, 2, 3, 4].map((i): Box => ({
+    min: [(i - 1) * 0.5, 0, -1],
+    max: [i * 0.5, i * 0.2, 1],
+  }));
+  const cutAt = (side: Partial<Cut>, start: Cut['start'], end = start): Cut => {
+    return { boxes: stairs, axis: 1, isAtMax: true, side: 0, start, end, ...side };
+  };
+
+  it('starts on the step under the mouse, not at the top of the stairs', () => {
+    const cut = cutAt({ side: 0.4 }, [0.7, 0.4, 0.1]);
+    expect(holeOf(cut, 0.5, 0)).toEqual({ min: [0.5, 0, 0], max: [1, 0.4, 0.5] });
+    expect(holeOf(cut, 0.5, 0.1)).toEqual({ min: [0.5, 0.3, 0], max: [1, 0.4, 0.5] });
+  });
+
+  it('starts on the front of a step, and goes to the back', () => {
+    const cut = cutAt({ axis: 0, isAtMax: false, side: 0.5 }, [0.5, 0.3, 0.1]);
+    expect(holeOf(cut, 0.2, 0)).toEqual({ min: [0.5, 0.2, 0], max: [2, 0.4, 0.2] });
+    expect(holeOf(cut, 0.2, 0.3)).toEqual({ min: [0.5, 0.2, 0], max: [0.8, 0.4, 0.2] });
+  });
+
+  it('is not higher than the steps that it cuts from the side', () => {
+    const cut = cutAt({ axis: 2, side: 1 }, [0.1, 0.1, 1], [0.7, 0.1, 1]);
+    expect(holeOf(cut, 0.5, 0)).toEqual({ min: [0, 0, -1], max: [1, 0.4, 1] });
+  });
+
+  it('goes through a wall, and is not deeper than it', () => {
+    const cut = {
+      ...cutAt({ axis: 2, side: wall.max[2] }, [0.1, 1.1, wall.max[2]]),
+      boxes: [wall],
+    };
+    const through = holeOf(cut, 0.5, 0)!;
+    expect([through.min[2], through.max[2]]).toEqual([wall.min[2], wall.max[2]]);
+    expect(holeOf(cut, 0.5, 9)).toEqual(through);
+  });
+});
 
 describe('stairs and slopes', () => {
   /** A platform of two blocks next to each other, 3 m high, from 2 to 8 on X and -3 to 3 on Z. */

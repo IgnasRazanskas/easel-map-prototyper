@@ -7,13 +7,12 @@ import {
   lineFrom,
   mainAxis,
   overlaps,
-  replace,
   sizeOf,
   subtract,
-  type Axis,
   type Box,
 } from './boxes';
 import { planClimb, slopeBox, slopeLines, stepsOf, turnOf, widthOf, type Climb } from './climbs';
+import { holeOf, type Cut } from './cuts';
 import type {
   ComponentData,
   Control,
@@ -64,20 +63,12 @@ interface Piece {
   components: ComponentData[];
 }
 
-/** A rectangle that is dragged on the side of a block. */
-interface Cut {
+/** A cut that is dragged, and where. */
+interface DraggedCut extends Cut {
   block: string;
-  bounds: Box;
-  /** The direction in which it goes into the block. */
-  axis: Axis;
-  /** The side is at this end of the axis. */
-  isAtMax: boolean;
   /** A point on the side and its normal, in the world. */
   point: Vec3;
   normal: Vec3;
-  /** In the space of the block. */
-  start: Vec3;
-  end: Vec3;
 }
 
 export function activate(easel: Easel): void {
@@ -534,20 +525,8 @@ export function activate(easel: Easel): void {
     easel.notify(error instanceof Error ? error.message : String(error));
   }
 
-  let cut: Cut | null = null;
-
-  const holeOf = ({ bounds, axis, isAtMax, start, end }: Cut): Box => {
-    let { min, max } = bounds;
-    for (const other of ([0, 1, 2] as const).filter((a) => a !== axis)) {
-      const range = cellRange(start[other], end[other], settings.grid, bounds.min[other]);
-      min = replace(min, other, range[0]);
-      max = replace(max, other, range[1]);
-    }
-    if (settings.depth === 0) return { min, max };
-    return isAtMax
-      ? { min: replace(min, axis, start[axis] - settings.depth), max }
-      : { min, max: replace(max, axis, start[axis] + settings.depth) };
-  };
+  let cut: DraggedCut | null = null;
+  const holeOfCut = (): Box | null => cut && holeOf(cut, settings.grid, settings.depth);
 
   sceneView.addTool({
     id: 'cut',
@@ -568,30 +547,35 @@ export function activate(easel: Easel): void {
     },
     pointerUp: () => {
       const block = cut && scene.get(cut.block);
-      if (cut && block) cutOut(block, holeOf(cut));
+      const hole = holeOfCut();
+      if (block && hole) cutOut(block, hole);
       cut = null;
     },
     cancel: () => (cut = null),
     deactivate: () => (cut = null),
     draw: (draw) => {
-      if (cut) drawBox(draw, cut.block, holeOf(cut));
+      const hole = holeOfCut();
+      if (cut && hole) drawBox(draw, cut.block, hole);
     },
   });
 
-  function sideUnder(pointer: ToolPointer): Cut | null {
+  function sideUnder(pointer: ToolPointer): DraggedCut | null {
     const hit = pointer.hit({ filter: (id) => blockOf(id)?.children.includes(id) ?? false });
     const block = hit && blockOf(hit.id);
     const pieces = block ? piecesOf(block) : [];
-    if (!hit || !block || !pieces.some(({ id }) => id === hit.id)) return null;
+    const piece = pieces.find(({ id }) => id === hit?.id);
+    if (!hit || !block || !piece) return null;
     const { point, normal } = hit;
     const start = scene.toLocal(block.id, point);
     const direction = minus(scene.toLocal(block.id, plus(point, normal)), start);
     const axis = mainAxis(direction);
+    const isAtMax = direction[axis] > 0;
     return {
       block: block.id,
-      bounds: boundsOf(pieces.map(({ box }) => box)),
+      boxes: pieces.map(({ box }) => box),
       axis,
-      isAtMax: direction[axis] > 0,
+      isAtMax,
+      side: (isAtMax ? piece.box.max : piece.box.min)[axis],
       point,
       normal,
       start,

@@ -27,6 +27,12 @@ Turn the mouse wheel while you drag a block: each notch makes it one cell of the
 lower, from one cell to 10 m. This is **Height** in the tab, so it stays for the next blocks too, also
 if you cancel the drag. Blocks that are already there keep their height.
 
+## Cutouts
+
+A cutout starts on the side that you point at, such as the top or the front of one step, and goes
+**Depth** into the block, or through all of it if that is 0. What is in front of that side stays, so to
+cut several steps from above, start on the highest one.
+
 ## Stairs and slopes
 
 They go from the lower surface to the edge of the higher one, whichever of the two you start on. The
@@ -64,6 +70,7 @@ have a cube for each step, and also the tag `map-stairs`. All slopes share one m
 
 - [`editor/index.ts`](editor/index.ts) has the tools, sections and commands.
 - [`editor/boxes.ts`](editor/boxes.ts) has the geometry of blocks.
+- [`editor/cuts.ts`](editor/cuts.ts) finds out what a cutout takes away.
 - [`editor/climbs.ts`](editor/climbs.ts) finds out where stairs and slopes go.
 - [`editor/surfaces.ts`](editor/surfaces.ts) reads the triangles in the scene and makes the combined mesh.
 - `editor/easel.d.ts` has the types of the API. **Update Types** in the Package Manager writes it.
