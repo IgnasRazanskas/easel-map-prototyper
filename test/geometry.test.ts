@@ -11,7 +11,7 @@ import {
   subtract,
   type Box,
 } from '../editor/boxes';
-import { deeper, holeOf, type Cut } from '../editor/cuts';
+import { circleRange, deeper, holeOf, type Cut } from '../editor/cuts';
 import { planClimb, slopeBox, slopeLines, stepsOf, turnOf, widthOf } from '../editor/climbs';
 import {
   isLevel,
@@ -127,6 +127,46 @@ describe('cutouts', () => {
     const through = holeOf(cut, 0.5, 0)!;
     expect([through.min[2], through.max[2]]).toEqual([wall.min[2], wall.max[2]]);
     expect(holeOf(cut, 0.5, 9)).toEqual(through);
+  });
+});
+
+describe('round cutouts', () => {
+  const block: Box = { min: [0, 0, 0], max: [2, 1, 2] };
+  const onTop = (start: Cut['start'], end = start): Cut => {
+    return { boxes: [block], axis: 1, isAtMax: true, side: 1, isRound: true, start, end };
+  };
+
+  it('are dragged from the middle, one or more cells wide', () => {
+    const axes = [0, 2] as const;
+    expect(circleRange([0.4, 0, 0.8], [0.4, 0, 0.8], axes, 0.5)).toEqual([
+      [0.25, 0.75],
+      [0.5, 1],
+    ]);
+    expect(circleRange([0.5, 0, 0.5], [1.3, 0, 0.5], axes, 0.5)).toEqual([
+      [-0.25, 1.25],
+      [-0.25, 1.25],
+    ]);
+  });
+
+  it('snap to the middle of what they are in, also if the grid does not', () => {
+    const cut = {
+      ...onTop([0.95, 1, 1.1]),
+      boxes: [{ min: block.min, max: [2.1, 1, 2.1] }],
+    } as Cut;
+    expect(holeOf(cut, 0.5, 0)).toEqual({ min: [0.8, 0, 0.8], max: [1.3, 1, 1.3] });
+  });
+
+  it('stay round where they stick out, and go as deep as others', () => {
+    expect(holeOf(onTop([0, 1, 0], [0.5, 1, 0]), 0.5, 0.3)).toEqual({
+      min: [-0.5, 0.7, -0.5],
+      max: [0.5, 1, 0.5],
+    });
+  });
+
+  it('take away what is in front of a round side, and count the depth from the side', () => {
+    const cut: Cut = { ...onTop([0.2, 0.5, 0.6]), axis: 0, isAtMax: false, side: 0.2, front: 0 };
+    expect(holeOf(cut, 0.5, 0.3)).toMatchObject({ min: [0, 0.25, 0.25], max: [0.5, 0.75, 0.75] });
+    expect(deeper(cut, 0.5, 0, -1)).toBe(1.7);
   });
 });
 
