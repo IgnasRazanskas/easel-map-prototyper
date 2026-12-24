@@ -12,7 +12,7 @@ import {
   type Box,
 } from './boxes';
 import { planClimb, slopeBox, slopeLines, stepsOf, turnOf, widthOf, type Climb } from './climbs';
-import { holeOf, type Cut } from './cuts';
+import { deeper, holeOf, type Cut } from './cuts';
 import type {
   ComponentData,
   Control,
@@ -327,10 +327,18 @@ export function activate(easel: Easel): void {
 
   // --- Tools --------------------------------------------------------------------------------------
 
-  /** The Height in the sidebar, which the wheel changes too. */
+  /** The Height and the Depth in the sidebar, which the wheel changes too. */
   let heightField: Control<number> | null = null;
+  let depthField: Control<number> | null = null;
   /** What the wheel turned that was not a whole step yet. */
   let turned = 0;
+  /** Touchpads give parts of a step, which add up. */
+  const wholeSteps = (steps: number): number => {
+    turned += steps;
+    const whole = Math.trunc(turned);
+    turned -= whole;
+    return whole;
+  };
 
   /** The block that is dragged, from the first cell to the last, or the cell under the mouse. */
   let floor: { start: Vec3; end: Vec3; isDragged: boolean } | null = null;
@@ -354,9 +362,7 @@ export function activate(easel: Easel): void {
     },
     wheel: (steps) => {
       if (!floor?.isDragged) return false;
-      turned += steps;
-      const lines = Math.trunc(turned);
-      turned -= lines;
+      const lines = wholeSteps(steps);
       if (lines === 0) return true;
       const { grid } = settings;
       const height = Math.max(grid, lineFrom(settings.height, lines, grid));
@@ -526,6 +532,11 @@ export function activate(easel: Easel): void {
   }
 
   let cut: DraggedCut | null = null;
+  /** Whether it is dragged, and not only under the mouse. */
+  let isCutting = false;
+  const stopCutting = (): void => {
+    [cut, isCutting] = [null, false];
+  };
   const holeOfCut = (): Box | null => cut && holeOf(cut, settings.grid, settings.depth);
 
   sceneView.addTool({
@@ -533,9 +544,19 @@ export function activate(easel: Easel): void {
     title: 'Cut Out',
     icon: CUT_ICON,
     shortcut: 'Shift+B',
-    hint: 'Drag on the side of a block to cut a door, a window or a hole. Esc stops.',
+    hint: 'Drag on the side of a block to cut a door, a window or a hole, and turn the wheel meanwhile to change its depth. Esc stops.',
     pointerDown: (pointer) => {
       cut = sideUnder(pointer);
+      isCutting = cut !== null;
+      turned = 0;
+    },
+    wheel: (steps) => {
+      if (!cut || !isCutting) return false;
+      const whole = wholeSteps(steps);
+      if (whole === 0) return true;
+      change({ depth: deeper(cut, settings.grid, settings.depth, whole) });
+      if (depthField) depthField.value = settings.depth;
+      return true;
     },
     pointerMove: (pointer) => {
       if (!pointer.isDown) {
@@ -548,11 +569,11 @@ export function activate(easel: Easel): void {
     pointerUp: () => {
       const block = cut && scene.get(cut.block);
       const hole = holeOfCut();
+      stopCutting();
       if (block && hole) cutOut(block, hole);
-      cut = null;
     },
-    cancel: () => (cut = null),
-    deactivate: () => (cut = null),
+    cancel: stopCutting,
+    deactivate: stopCutting,
     draw: (draw) => {
       const hole = holeOfCut();
       if (cut && hole) drawBox(draw, cut.block, hole);
@@ -684,16 +705,15 @@ export function activate(easel: Easel): void {
     id: 'cutouts',
     title: 'Cutouts',
     mount: (element) => {
-      element.append(
-        ui.number('Depth', {
-          value: settings.depth,
-          min: 0,
-          step: 0.1,
-          tip: 'How deep cutouts go, in metres. 0 goes through.',
-          onChange: (depth) => change({ depth }),
-        }).element,
-        ui.note('A depth of 0 cuts through the whole block.'),
-      );
+      const depth = ui.number('Depth', {
+        value: settings.depth,
+        min: 0,
+        step: 0.1,
+        tip: 'How deep cutouts go, in metres. 0 goes through. The wheel changes it while you drag a cutout.',
+        onChange: (value) => change({ depth: value }),
+      });
+      depthField = depth;
+      element.append(depth.element, ui.note('A depth of 0 cuts through the whole block.'));
     },
   });
 

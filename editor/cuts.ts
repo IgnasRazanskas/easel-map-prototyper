@@ -1,5 +1,17 @@
-import { boundsOf, cellRange, overlaps, replace, type Axis, type Box } from './boxes';
+import {
+  boundsOf,
+  cellRange,
+  lineFrom,
+  overlaps,
+  replace,
+  sizeOf,
+  type Axis,
+  type Box,
+} from './boxes';
 import type { Vec3 } from './easel';
+
+/** How much a step of the wheel changes the depth, in metres. */
+const DEPTH_STEP = 0.1;
 
 /** A rectangle on a side of one of the boxes of a block. All of it is in the space of the block. */
 export interface Cut {
@@ -40,6 +52,19 @@ export function holeOf(cut: Cut, grid: number, depth: number): Box | null {
     if (depth > 0) max = replace(max, axis, Math.min(max[axis], side + depth));
   }
   return trim({ min, max }, boxes);
+}
+
+/**
+ * The depth some steps deeper, or less deep if `steps` is negative. It counts from what the cut goes
+ * through, and is 0 again when it reaches the other side.
+ */
+export function deeper(cut: Cut, grid: number, depth: number, steps: number): number {
+  const hole = holeOf(cut, grid, 0);
+  if (!hole) return depth;
+  const through = sizeOf(hole)[cut.axis];
+  const from = depth === 0 ? through : Math.min(depth, through);
+  const next = Math.max(DEPTH_STEP, lineFrom(from, steps, DEPTH_STEP));
+  return next < through ? next : 0;
 }
 
 /** The part of a hole that has something in it. */

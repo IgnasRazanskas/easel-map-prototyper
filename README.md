@@ -8,15 +8,15 @@ doors and windows into them, join them with stairs and slopes, and combine what 
 To install it, open **Packages** in the Project panel of Easel, choose **Add from Folder…** and this
 folder, then **Import** and **Allow**.
 
-| Do                | How                                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------------- |
-| Add a block       | **Block** (`B`), then drag on the ground or on top of something. The wheel changes **Height** meanwhile |
-| Add stairs        | **Stairs** (`T`), then drag from one surface to a higher or lower one                                   |
-| Add a slope       | **Slope** (`Shift+T`), then drag from one surface to a higher or lower one                              |
-| Cut a hole        | **Cut Out** (`Shift+B`), then drag on the side of a block or stairs                                     |
-| Close the holes   | Select blocks, then **Fill Cutouts**                                                                    |
-| Make one mesh     | Select one or more blocks, stairs and slopes, or their parent, then **Combine into One Mesh**           |
-| Set size and such | The tab **Map Prototyper** at the right edge of the Scene view (`N`)                                    |
+| Do                | How                                                                                                        |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| Add a block       | **Block** (`B`), then drag on the ground or on top of something. The wheel changes **Height** meanwhile    |
+| Add stairs        | **Stairs** (`T`), then drag from one surface to a higher or lower one                                      |
+| Add a slope       | **Slope** (`Shift+T`), then drag from one surface to a higher or lower one                                 |
+| Cut a hole        | **Cut Out** (`Shift+B`), then drag on the side of a block or stairs. The wheel changes **Depth** meanwhile |
+| Close the holes   | Select blocks, then **Fill Cutouts**                                                                       |
+| Make one mesh     | Select one or more blocks, stairs and slopes, or their parent, then **Combine into One Mesh**              |
+| Set size and such | The tab **Map Prototyper** at the right edge of the Scene view (`N`)                                       |
 
 **Fill Cutouts** and **Combine into One Mesh** are in the tab, in the Inspector of a block, in the
 right-click menu of objects and in **Packages ▸ Map Prototyper**.
@@ -32,6 +32,9 @@ if you cancel the drag. Blocks that are already there keep their height.
 A cutout starts on the side that you point at, such as the top or the front of one step, and goes
 **Depth** into the block, or through all of it if that is 0. What is in front of that side stays, so to
 cut several steps from above, start on the highest one.
+
+Turn the mouse wheel while you hold the button: up makes the cutout 0.1 m deeper and down less deep,
+from 0.1 m to all the way through. This is **Depth** in the tab, so it stays for the next cutouts too.
 
 ## Stairs and slopes
 

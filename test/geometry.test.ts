@@ -11,7 +11,7 @@ import {
   subtract,
   type Box,
 } from '../editor/boxes';
-import { holeOf, type Cut } from '../editor/cuts';
+import { deeper, holeOf, type Cut } from '../editor/cuts';
 import { planClimb, slopeBox, slopeLines, stepsOf, turnOf, widthOf } from '../editor/climbs';
 import {
   isLevel,
@@ -127,6 +127,33 @@ describe('cutouts', () => {
     const through = holeOf(cut, 0.5, 0)!;
     expect([through.min[2], through.max[2]]).toEqual([wall.min[2], wall.max[2]]);
     expect(holeOf(cut, 0.5, 9)).toEqual(through);
+  });
+});
+
+describe('the depth of cutouts', () => {
+  /** On a wall that is 0.45 thick. */
+  const cut: Cut = {
+    boxes: [{ min: [0, 0, 0], max: [2, 3, 0.45] }],
+    axis: 2,
+    isAtMax: false,
+    side: 0,
+    start: [1.1, 1.1, 0],
+    end: [1.1, 1.1, 0],
+  };
+  const turn = (depth: number, steps: number): number => deeper(cut, 0.5, depth, steps);
+
+  it('gets less from the other side on, down to one step', () => {
+    expect(turn(0, -1)).toBe(0.4);
+    expect(turn(0.4, -1)).toBe(0.3);
+    expect(turn(0.3, -9)).toBe(0.1);
+    // A depth from a thicker block counts from the other side of this one.
+    expect(turn(2, -1)).toBe(0.4);
+  });
+
+  it('goes through again when it reaches the other side', () => {
+    expect(turn(0.1, 2)).toBe(0.3);
+    expect(turn(0.4, 1)).toBe(0);
+    expect(turn(0, 1)).toBe(0);
   });
 });
 
