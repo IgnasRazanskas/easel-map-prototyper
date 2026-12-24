@@ -49,6 +49,49 @@ it('adds a cylinder from its middle to its edge', async () => {
   expect(fake.written).toHaveLength(1);
 });
 
+it('adds a cylinder sideways on a wall, which can be cut like others', async () => {
+  const { scene } = fake.easel;
+  await drag('block', [0, 0, 0], [0.4, 0, 3.9]);
+  const wall = { id: pieces()[0]!.id, normal: [1, 0, 0] as Vec3 };
+  await drag('cylinder', [0.5, 1.6, 2.1], [0.5, 1.6, 2.6], wall);
+  const pipe = block();
+  expect(pipe).toMatchObject({ position: [0.5, 1.5, 2], rotation: [90, 90, 0] });
+  const [piece] = scene.get(pipe.id)!.children;
+  expect(scene.get(piece!)).toMatchObject({ position: [0, 1.5, 0], scale: [1, 3, 1] });
+  scene.toWorld(piece!, [0, 0.5, 0]).forEach((value, i) => {
+    expect(value).toBeCloseTo([3.5, 1.5, 2][i]!);
+  });
+
+  await drag('round-cut', [3.5, 1.5, 2], [3.5, 1.5, 2.25], { id: piece!, normal: [1, 0, 0] });
+  expect(scene.get(scene.get(pipe.id)!.children[0]!)!.tags).toEqual([
+    'map-cylinder',
+    'map-cut y -0.25 -0.5 -0.25 0.25 0.5 0.25',
+  ]);
+});
+
+it('adds a cylinder at a right angle to the round side of another one, if it is close', async () => {
+  await drag('cylinder', [0, 0, 0], [1, 0, 0]);
+  const { id } = pieces()[0]!;
+  const facing = (degrees: number): Vec3 => {
+    const angle = (degrees * Math.PI) / 180;
+    return [Math.cos(angle), 0, Math.sin(angle)];
+  };
+  await drag('cylinder', [0.99, 1, 0.1], [0.99, 1.25, 0.1], { id, normal: facing(5.625) });
+  expect(block()).toMatchObject({ position: [0.99, 1, 0], rotation: [90, 90, 0] });
+  await drag('cylinder', [0.8, 1, 0.5], [0.8, 1.25, 0.5], { id, normal: facing(28.125) });
+  expect(block().rotation).toEqual([90, 61.875, 0]);
+});
+
+it('keeps cylinders upright if they do not follow faces, and always blocks', async () => {
+  const wall = { id: 'something', normal: [1, 0, 0] as Vec3 };
+  await drag('block', [0, 0, 0], [0, 0, 0], wall);
+  expect(block().rotation).toEqual([0, 0, 0]);
+  fake = createFakeEasel({ followFaces: false });
+  activate(fake.easel);
+  await drag('cylinder', [0, 0, 0], [1, 0, 0], wall);
+  expect(block()).toMatchObject({ position: [0, 0, 0], rotation: [0, 0, 0] });
+});
+
 it('makes a pipe of a cylinder, with a hole in its side, and fills it again', async () => {
   const { scene } = fake.easel;
   await drag('cylinder', [0, 0, 0], [1, 0, 0]);

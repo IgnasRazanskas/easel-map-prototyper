@@ -1,3 +1,4 @@
+import { Quat, Vec3 as Vector } from 'playcanvas';
 import type {
   CommandOptions,
   ComponentData,
@@ -12,10 +13,10 @@ import type {
 type Stored = { -readonly [K in keyof SceneObject]: SceneObject[K] };
 
 /**
- * As much of Easel as the commands of this package need: a scene without a view, in which objects are
- * only turned around Y.
+ * As much of Easel as the commands of this package need: a scene without a view.
+ * @param stored The settings that the user had before.
  */
-export function createFakeEasel() {
+export function createFakeEasel(stored: object = {}) {
   const objects = new Map<string, Stored>();
   const commands = new Map<string, CommandOptions>();
   const tools = new Map<string, ToolOptions>();
@@ -53,21 +54,22 @@ export function createFakeEasel() {
     const above = parent === null ? undefined : objects.get(parent);
     if (above) above.children = above.children.filter((child) => child !== id);
   };
-  const turn = ([x, y, z]: Readonly<Vec3>, degrees: number): Vec3 => {
-    const [sin, cos] = [Math.sin((degrees * Math.PI) / 180), Math.cos((degrees * Math.PI) / 180)];
-    return [x * cos + z * sin, y, z * cos - x * sin];
+  const turn = (point: Readonly<Vec3>, rotation: Readonly<Vec3>, isBack = false): Vec3 => {
+    const turned = new Quat().setFromEulerAngles(...rotation);
+    const { x, y, z } = (isBack ? turned.invert() : turned).transformVector(new Vector(...point));
+    return [x, y, z];
   };
   const toWorld = (id: string, point: Readonly<Vec3>): Vec3 => {
     const { position, rotation, scale, parent } = find(id);
     const scaled = point.map((value, i) => value * scale[i]!) as Vec3;
-    const moved = turn(scaled, rotation[1]).map((value, i) => value + position[i]!) as Vec3;
+    const moved = turn(scaled, rotation).map((value, i) => value + position[i]!) as Vec3;
     return parent === null ? moved : toWorld(parent, moved);
   };
   const toLocal = (id: string, point: Readonly<Vec3>): Vec3 => {
     const { position, rotation, scale, parent } = find(id);
     const outer = parent === null ? point : toLocal(parent, point);
     const moved = outer.map((value, i) => value - position[i]!) as Vec3;
-    return turn(moved, -rotation[1]).map((value, i) => value / scale[i]!) as Vec3;
+    return turn(moved, rotation, true).map((value, i) => value / scale[i]!) as Vec3;
   };
 
   const nothing = { remove: () => undefined };
@@ -114,7 +116,7 @@ export function createFakeEasel() {
       list: () => written.map(({ path }) => ({ path, size: 1 })),
       writeMesh: async (path: string, mesh: MeshData) => void written.push({ path, mesh }),
     },
-    storage: { get: <T>(_key: string, fallback: T) => fallback, set: () => undefined },
+    storage: { get: () => stored, set: () => undefined },
     ui: {},
     notify: () => undefined,
   } as unknown as Easel;

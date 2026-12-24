@@ -18,11 +18,13 @@ import type {
   Control,
   Draw,
   Easel,
+  Hit,
   NewObject,
   SceneObject,
   ToolPointer,
   Vec3,
 } from './easel';
+import { frameOn, LEVEL, type Frame } from './frames';
 import {
   cutShape,
   hasShape,
@@ -93,6 +95,8 @@ export function activate(easel: Easel): void {
     /** The path of a material, or empty for the default one. */
     material: '',
     collision: true,
+    /** Whether cylinders point away from the face that they are dragged on, and not always up. */
+    followFaces: true,
     /** Of stairs and slopes that are dragged straight, from side to side. */
     width: 2,
     stepHeight: 0.2,
@@ -171,18 +175,24 @@ export function activate(easel: Easel): void {
     ];
   }
 
-  /** @param solids In the world. */
-  async function addBlock(name: string, solids: Solid[], tags: string[] = []): Promise<void> {
+  /** @param solids In the frame, which the block is turned like. */
+  async function addBlock(
+    name: string,
+    solids: Solid[],
+    { tags = [], frame = LEVEL }: { tags?: string[]; frame?: Frame } = {},
+  ): Promise<void> {
     const { min, max } = boundsOf(solids.map(({ box }) => box));
-    const position: Vec3 = [(min[0] + max[0]) / 2, min[1], (min[2] + max[2]) / 2];
+    const foot: Vec3 = [(min[0] + max[0]) / 2, min[1], (min[2] + max[2]) / 2];
     const shapes = solids.map(({ box, round }) =>
-      solidShape({ min: minus(box.min, position), max: minus(box.max, position) }, round),
+      solidShape({ min: minus(box.min, foot), max: minus(box.max, foot) }, round),
     );
     const components = newComponents('builtin:cube', {});
     await writeMeshes(shapes);
     const children = shapes.map((shape) => pieceFrom(shape, components));
+    const { rotation } = frame;
+    const position = frame.toWorld(foot);
     scene.step(`Add ${name}`, () => {
-      scene.select(scene.create([{ name, tags: [BLOCK, ...tags], position, children }]));
+      scene.select(scene.create([{ name, tags: [BLOCK, ...tags], position, rotation, children }]));
     });
   }
 
@@ -437,12 +447,18 @@ export function activate(easel: Easel): void {
     shortcut: string;
     hint: string;
     round: Axis | null;
+    /** Whether it can also stand on walls and such, if the user wants that. */
+    canFollowFaces: boolean;
     /** From where to where it goes on X and Z, if it is dragged between two places. */
     rangeOf(start: Vec3, end: Vec3): readonly [[number, number], [number, number]];
     sizeText(size: Vec3): string;
   }): void {
-    /** Where the drag started and is now, or the place under the mouse. */
-    let floor: { start: Vec3; end: Vec3; isDragged: boolean } | null = null;
+    /** Where the drag started and is now in the frame of the floor, or the place under the mouse. */
+    let floor: { frame: Frame; start: Vec3; end: Vec3; isDragged: boolean } | null = null;
+    const place = (pointer: ToolPointer, isDragged: boolean): void => {
+      const under = floorUnder(pointer, tool.canFollowFaces && settings.followFaces);
+      floor = under && { ...under, end: under.start, isDragged };
+    };
     const newSolid = (start: Vec3, end: Vec3, height: number): Solid => {
       const [[minX, maxX], [minZ, maxZ]] = tool.rangeOf(start, end);
       const box: Box = { min: [minX, start[1], minZ], max: [maxX, start[1] + height, maxZ] };
@@ -451,8 +467,7 @@ export function activate(easel: Easel): void {
     sceneView.addTool({
       ...tool,
       pointerDown: (pointer) => {
-        const start = floorUnder(pointer);
-        floor = start && { start, end: start, isDragged: true };
+        place(pointer, true);
         turned = 0;
       },
       wheel: (steps) => {
@@ -466,27 +481,29 @@ export function activate(easel: Easel): void {
         return true;
       },
       pointerMove: (pointer) => {
-        if (pointer.isDown) {
-          const end = floor && pointer.onGround(floor.start[1]);
-          if (floor && end) floor.end = end;
-        } else {
-          const start = floorUnder(pointer);
-          floor = start && { start, end: start, isDragged: false };
-        }
+        if (!pointer.isDown) return place(pointer, false);
+        const end = floor && pointer.onPlane(floor.frame.toWorld(floor.start), floor.frame.up);
+        if (floor && end) floor.end = floor.frame.fromWorld(end);
       },
       pointerUp: () => {
-        const placed = floor && newSolid(floor.start, floor.end, settings.height);
+        if (!floor) return;
+        const { frame, start, end } = floor;
         floor = null;
-        if (placed) addBlock(tool.title, [placed]).catch(tell);
+        const placed = newSolid(start, end, settings.height);
+        addBlock(tool.title, [placed], { frame }).catch(tell);
       },
       cancel: () => (floor = null),
       deactivate: () => (floor = null),
       draw: (draw) => {
         if (!floor) return;
-        const { start, end, isDragged } = floor;
+        const { frame, start, end, isDragged } = floor;
         const solid = newSolid(start, end, isDragged ? settings.height : 0);
-        for (const [from, to] of linesOf(solid)) draw.line(from, to, BLUE);
-        if (isDragged) draw.label(solid.box.max, tool.sizeText(sizeOf(solid.box)));
+        for (const [from, to] of linesOf(solid)) {
+          draw.line(frame.toWorld(from), frame.toWorld(to), BLUE);
+        }
+        if (isDragged) {
+          draw.label(frame.toWorld(solid.box.max), tool.sizeText(sizeOf(solid.box)));
+        }
       },
     });
   }
@@ -498,6 +515,7 @@ export function activate(easel: Easel): void {
     shortcut: 'B',
     hint: 'Drag on the ground or on top of something to add a block, and turn the wheel meanwhile to change its height. Esc stops.',
     round: null,
+    canFollowFaces: false,
     rangeOf: (start, end) => [
       cellRange(start[0], end[0], settings.grid),
       cellRange(start[2], end[2], settings.grid),
@@ -510,16 +528,60 @@ export function activate(easel: Easel): void {
     title: 'Cylinder',
     icon: CYLINDER_ICON,
     shortcut: 'C',
-    hint: 'Drag from the middle to the edge, on the ground or on top of something, to add a cylinder, and turn the wheel meanwhile to change its height. Esc stops.',
+    hint: 'Drag from the middle to the edge, on the ground or on a side of something, to add a cylinder, and turn the wheel meanwhile to change its height. Esc stops.',
     round: 1,
+    canFollowFaces: true,
     rangeOf: (start, end) => circleRange(start, end, [0, 2], settings.grid),
     sizeText: ([width, height]) => `⌀ ${width} × ${height}`,
   });
 
-  /** Where a block would stand: on the ground, or on what is under the mouse. */
-  function floorUnder(pointer: ToolPointer): Vec3 | null {
+  /**
+   * Where a block would stand: on the ground, or on what is under the mouse.
+   * @param canTurn Whether it can stand on every face, and not only on level ones.
+   * @returns The place in the frame of what it stands on.
+   */
+  function floorUnder(
+    pointer: ToolPointer,
+    canTurn: boolean,
+  ): { frame: Frame; start: Vec3 } | null {
     const hit = pointer.hit();
-    return hit && hit.normal[1] > 0.99 ? hit.point : pointer.onGround();
+    if (hit && canTurn) {
+      const frame = frameOn(normalOf(hit));
+      return { frame, start: frame.fromWorld(hit.point) };
+    }
+    const start = hit && hit.normal[1] > 0.99 ? hit.point : pointer.onGround();
+    return start && { frame: LEVEL, start };
+  }
+
+  /**
+   * Where a face points. Round sides are made of flat faces, of which none goes along an axis. Those
+   * next to an axis count as if they did, so that pipes meet at right angles.
+   */
+  function normalOf({ id, point, normal }: Hit): Vec3 {
+    const block = blockOf(id);
+    if (!block || !piecesOf(block).some((piece) => piece.id === id)) return normal;
+    const nearest = nearestAxis(block.id, point, normal);
+    return nearest.isClose ? nearest.normal : normal;
+  }
+
+  /** The axis of a block that is the nearest to the normal of a face. */
+  function nearestAxis(block: string, point: Vec3, normal: Vec3) {
+    const start = scene.toLocal(block, point);
+    const direction = minus(scene.toLocal(block, plus(point, normal)), start);
+    const axis = mainAxis(direction);
+    const isAtMax = direction[axis] > 0;
+    const ahead: Vec3 = [...start];
+    ahead[axis] += isAtMax ? 1 : -1;
+    return {
+      /** The point in the space of the block. */
+      start,
+      axis,
+      isAtMax,
+      /** The direction of the axis in the world, away from the face. */
+      normal: minus(scene.toWorld(block, ahead), scene.toWorld(block, start)),
+      /** Whether the face points less than about 8° away from it. */
+      isClose: Math.abs(direction[axis]) > 0.99 * Math.hypot(...direction),
+    };
   }
 
   /** A tool that is dragged from one surface to a higher or lower one. */
@@ -619,7 +681,7 @@ export function activate(easel: Easel): void {
     },
     add: (climb) => {
       const steps = newSteps(climb).map((box): Solid => ({ box, round: null }));
-      addBlock('Stairs', steps, [STAIRS]).catch(tell);
+      addBlock('Stairs', steps, { tags: [STAIRS] }).catch(tell);
     },
   });
 
@@ -732,20 +794,15 @@ export function activate(easel: Easel): void {
     const pieces = block ? piecesOf(block) : [];
     const piece = pieces.find(({ id }) => id === hit?.id);
     if (!hit || !block || !piece) return null;
-    const { point, normal } = hit;
-    const start = scene.toLocal(block.id, point);
-    const direction = minus(scene.toLocal(block.id, plus(point, normal)), start);
-    const axis = mainAxis(direction);
-    const isAtMax = direction[axis] > 0;
+    const { point } = hit;
     // On a round side, the hole goes along the nearest axis and not to the middle.
-    const ahead: Vec3 = [...start];
-    ahead[axis] += isAtMax ? 1 : -1;
+    const { start, axis, isAtMax, normal } = nearestAxis(block.id, point, hit.normal);
     return {
       block: block.id,
       boxes: pieces.map(({ shape }) => shape.base.box),
       ...sideOf(piece.shape, start, axis, isAtMax),
       point,
-      normal: minus(scene.toWorld(block.id, ahead), scene.toWorld(block.id, start)),
+      normal,
       start,
       end: start,
     };
@@ -808,6 +865,11 @@ export function activate(easel: Easel): void {
           value: settings.collision,
           tip: 'Gives new blocks, cylinders, stairs and slopes colliders',
           onChange: (collision) => change({ collision }),
+        }).element,
+        ui.checkbox('Cylinders Follow Faces', {
+          value: settings.followFaces,
+          tip: 'Turns new cylinders to where the face under the mouse points, so on a wall they go sideways. Otherwise they always stand upright.',
+          onChange: (followFaces) => change({ followFaces }),
         }).element,
       );
     },
