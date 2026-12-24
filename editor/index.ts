@@ -3,16 +3,16 @@ import {
   boxAround,
   cellRange,
   centerOf,
-  edgesOf,
   lineFrom,
   mainAxis,
-  overlaps,
+  sharedBox,
   sizeOf,
   subtract,
+  type Axis,
   type Box,
 } from './boxes';
 import { planClimb, slopeBox, slopeLines, stepsOf, turnOf, widthOf, type Climb } from './climbs';
-import { deeper, holeOf, type Cut } from './cuts';
+import { circleRange, deeper, holeOf, type Cut } from './cuts';
 import type {
   ComponentData,
   Control,
@@ -24,16 +24,24 @@ import type {
   Vec3,
 } from './easel';
 import {
-  isLevel,
-  meshOf,
-  outsideOf,
-  trianglesOf,
-  unitSlope,
-  type SlotBox,
-  type Triangle,
-} from './surfaces';
+  cutShape,
+  hasShape,
+  isPlainBox,
+  linesOf,
+  nameOf,
+  outsideOfShapes,
+  shapeFrom,
+  sideOf,
+  solidShape,
+  tagsOf,
+  unitTriangles,
+  type Shape,
+  type SlotShape,
+  type Solid,
+} from './solids';
+import { isLevel, meshOf, trianglesOf, turnNormal, unitSlope, type Triangle } from './surfaces';
 
-/** Marks the objects that are blocks. Their children are boxes, so games need nothing of this. */
+/** Marks the objects that are blocks. Their children are its pieces, so games need nothing of this. */
 const BLOCK = 'map-block';
 /** Also marks the blocks that are stairs, which are not one box with holes. */
 const STAIRS = 'map-stairs';
@@ -50,23 +58,27 @@ const BLOCK_ICON =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M8 1.5 14 5v6l-6 3.5L2 11V5zM2 5l6 3.5L14 5M8 8.5v6"/></svg>';
 const CUT_ICON =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M1.5 2.5h13v11h-13z"/><path d="M6 13.5v-7h4v7" stroke-dasharray="2 1.2"/></svg>';
+const CYLINDER_ICON =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><ellipse cx="8" cy="3.75" rx="5" ry="2.25"/><path d="M3 3.75v8.5c0 1.25 2.2 2.25 5 2.25s5-1 5-2.25v-8.5"/></svg>';
+const ROUND_CUT_ICON =
+  '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M1.5 2.5h13v11h-13z"/><circle cx="8" cy="8" r="3.25" stroke-dasharray="2 1.2"/></svg>';
 const STAIRS_ICON =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M1.5 13.5h13v-11h-3.25v2.75H8V8H4.75v2.75H1.5z"/></svg>';
 const SLOPE_ICON =
   '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round"><path d="M1.5 13.5h13v-10z"/></svg>';
 
-/** One of the boxes that a block is made of. */
+/** One of the shapes that a block is made of. */
 interface Piece {
   id: string;
   /** In the space of the block. */
-  box: Box;
+  shape: Shape;
   components: ComponentData[];
 }
 
 /** A cut that is dragged, and where. */
 interface DraggedCut extends Cut {
   block: string;
-  /** A point on the side and its normal, in the world. */
+  /** A point on the side and where the hole comes from, in the world. */
   point: Vec3;
   normal: Vec3;
 }
@@ -106,15 +118,43 @@ export function activate(easel: Easel): void {
 
   function piecesOf(block: SceneObject): Piece[] {
     return block.children.flatMap((id) => {
-      const { position, scale, rotation, components } = scene.get(id)!;
-      const isBox = components.some(({ mesh }) => mesh === 'builtin:cube');
-      if (!isBox || rotation.some((angle) => angle !== 0)) return [];
-      return [{ id, box: boxAround(position, scale), components: [...components] }];
+      const piece = scene.get(id)!;
+      if (!isPiece(piece) || piece.rotation.some((angle) => angle !== 0)) return [];
+      const shape = shapeFrom(piece.tags, boxAround(piece.position, piece.scale));
+      return [{ id, shape, components: [...piece.components] }];
     });
   }
 
-  function pieceFrom(box: Box, components: ComponentData[]): NewObject {
-    return { name: 'Piece', position: centerOf(box), scale: sizeOf(box), components };
+  /** @param components Of the piece that this one comes from. */
+  function pieceFrom(shape: Shape, components: readonly ComponentData[]): NewObject {
+    const { box } = shape.base;
+    return {
+      name: 'Piece',
+      tags: tagsOf(shape),
+      position: centerOf(box),
+      scale: sizeOf(box),
+      components: components.map((component) => {
+        if (component.type === 'mesh-renderer') return { ...component, mesh: meshPathOf(shape) };
+        return component.type === 'collider' ? colliderOf(shape, component) : component;
+      }),
+    };
+  }
+
+  /** The mesh of a piece, which has it in its own size. */
+  function meshPathOf(shape: Shape): string {
+    return isPlainBox(shape) ? 'builtin:cube' : `${MESHES}${nameOf(shape)}.mesh.glb`;
+  }
+
+  /** Writes the meshes of shapes that are not there yet. */
+  async function writeMeshes(shapes: readonly Shape[]): Promise<void> {
+    for (const shape of shapes.filter((other) => !isPlainBox(other))) {
+      await writeMesh(meshPathOf(shape), () => unitTriangles(shape), 0.5);
+    }
+  }
+
+  async function writeMesh(path: string, triangles: () => Triangle[], shift = 0): Promise<void> {
+    if (easel.assets.list().some((file) => file.path === path)) return;
+    await easel.assets.writeMesh(path, meshOf(triangles(), shift).mesh);
   }
 
   function selectedBlocks(): SceneObject[] {
@@ -131,14 +171,16 @@ export function activate(easel: Easel): void {
     ];
   }
 
-  /** @param boxes In the world. */
-  function addBlock(name: string, boxes: Box[], tags: string[] = []): void {
-    const { min, max } = boundsOf(boxes);
+  /** @param solids In the world. */
+  async function addBlock(name: string, solids: Solid[], tags: string[] = []): Promise<void> {
+    const { min, max } = boundsOf(solids.map(({ box }) => box));
     const position: Vec3 = [(min[0] + max[0]) / 2, min[1], (min[2] + max[2]) / 2];
-    const components = newComponents('builtin:cube', {});
-    const children = boxes.map((box) =>
-      pieceFrom({ min: minus(box.min, position), max: minus(box.max, position) }, components),
+    const shapes = solids.map(({ box, round }) =>
+      solidShape({ min: minus(box.min, position), max: minus(box.max, position) }, round),
     );
+    const components = newComponents('builtin:cube', {});
+    await writeMeshes(shapes);
+    const children = shapes.map((shape) => pieceFrom(shape, components));
     scene.step(`Add ${name}`, () => {
       scene.select(scene.create([{ name, tags: [BLOCK, ...tags], position, children }]));
     });
@@ -148,9 +190,7 @@ export function activate(easel: Easel): void {
   async function addSlope(climb: Climb, box: Box): Promise<void> {
     // One mesh for all slopes, which have it in different sizes.
     const mesh = `${MESHES}Slope Piece.mesh.glb`;
-    if (!easel.assets.list().some(({ path }) => path === mesh)) {
-      await easel.assets.writeMesh(mesh, meshOf(unitSlope()).mesh);
-    }
+    await writeMesh(mesh, unitSlope);
     const [x, , z] = centerOf(box);
     const [width, height, depth] = sizeOf(box);
     const piece: NewObject = {
@@ -167,38 +207,101 @@ export function activate(easel: Easel): void {
     });
   }
 
+  /** The last change that had to write files. Those that come after it wait for it. */
+  let lastChange = Promise.resolve();
+  function changeBlocks(run: () => Promise<void>): Promise<void> {
+    lastChange = lastChange.then(run).catch(tell);
+    return lastChange;
+  }
+
   /** @param hole In the space of the block. */
-  function cutOut(block: SceneObject, hole: Box): void {
+  async function cutOut(id: string, hole: Solid): Promise<void> {
+    const block = scene.get(id);
+    if (!block) return;
     const pieces = piecesOf(block);
-    const changed = pieces.filter(({ box }) => overlaps(box, hole));
+    const changed = pieces.flatMap((piece) => {
+      const parts = partsAround(piece.shape, hole);
+      return parts.length === 1 && parts[0] === piece.shape ? [] : [{ ...piece, parts }];
+    });
     if (changed.length === 0) return;
-    const rest = changed.flatMap(({ box, components }) =>
-      subtract(box, hole).map((part) => pieceFrom(part, components)),
+    await writeMeshes(changed.flatMap(({ parts }) => parts));
+    checkStillThere([id, ...changed.map((piece) => piece.id)]);
+    const rest = changed.flatMap(({ parts, components }) =>
+      parts.map((part) => pieceFrom(part, components)),
     );
     scene.step('Cut Out', () => {
-      if (rest.length === 0 && changed.length === pieces.length) return scene.delete([block.id]);
-      scene.delete(changed.map(({ id }) => id));
-      if (rest.length > 0) scene.create(rest, block.id);
-      scene.select([block.id]);
+      if (rest.length === 0 && changed.length === pieces.length) return scene.delete([id]);
+      scene.delete(changed.map((piece) => piece.id));
+      if (rest.length > 0) scene.create(rest, id);
+      scene.select([id]);
     });
   }
 
-  /** Whether a block is one box with holes. */
-  function isCut(block: SceneObject): boolean {
-    return !block.tags.includes(STAIRS) && piecesOf(block).length > 1;
+  /**
+   * What is left of a shape around a hole. Boxes are split, so that only the piece with a round hole
+   * needs a mesh, which is the same for all sizes.
+   */
+  function partsAround(shape: Shape, hole: Solid): Shape[] {
+    if (!isPlainBox(shape)) return [cutShape(shape, hole) ?? []].flat();
+    const { box } = shape.base;
+    const around = subtract(box, hole.box);
+    if (around.length === 1 && around[0] === box) return [shape];
+    const boxes = around.map((part) => solidShape(part));
+    if (hole.round === null) return boxes;
+    const core = solidShape(sharedBox(box, hole.box));
+    const cut = cutShape(core, hole);
+    if (cut === core) return [shape];
+    return cut ? [...boxes, cut] : boxes;
   }
 
-  /** Makes blocks one box again, from end to end of what is left of them. */
-  function fill(blocks: SceneObject[]): void {
+  /** Files are written while the user can go on, and also undo. */
+  function checkStillThere(ids: string[]): void {
+    if (!ids.every((id) => scene.get(id))) {
+      throw new Error('The blocks were changed meanwhile. Try again.');
+    }
+  }
+
+  /** Whether a block is one box or cylinder with holes. */
+  function isCut(block: SceneObject): boolean {
+    if (block.tags.includes(STAIRS)) return false;
+    const shapes = piecesOf(block).map(({ shape }) => shape);
+    const boxes = shapes.filter(({ base }) => base.round === null);
+    return boxes.length > 1 || shapes.some(({ cuts }) => cuts.length > 0);
+  }
+
+  /** Makes blocks whole again: boxes from end to end of what is left of them. */
+  async function fill(blocks: SceneObject[]): Promise<void> {
+    const filled = blocks.filter(isCut).map(({ id }) => {
+      const pieces = piecesOf(scene.get(id)!);
+      const boxes = pieces.filter(({ shape }) => shape.base.round === null);
+      const whole = pieces
+        .filter((piece) => !boxes.includes(piece))
+        .map(({ shape: { base }, components }) => ({ shape: { base, cuts: [] }, components }));
+      if (boxes.length > 0) {
+        const bounds = boundsOf(boxes.map(({ shape }) => shape.base.box));
+        whole.push({
+          shape: { base: { box: bounds, round: null }, cuts: [] },
+          components: boxes[0]!.components,
+        });
+      }
+      return { id, pieces: pieces.map((piece) => piece.id), whole };
+    });
+    await writeMeshes(filled.flatMap(({ whole }) => whole.map(({ shape }) => shape)));
+    checkStillThere(filled.flatMap(({ id, pieces }) => [id, ...pieces]));
     scene.step('Fill Cutouts', () => {
-      for (const block of blocks.filter(isCut)) {
-        const pieces = piecesOf(block);
-        scene.delete(pieces.map(({ id }) => id));
-        const bounds = boundsOf(pieces.map(({ box }) => box));
-        scene.create([pieceFrom(bounds, pieces[0]!.components)], block.id);
+      for (const { id, pieces, whole } of filled) {
+        scene.delete(pieces);
+        scene.create(
+          whole.map(({ shape, components }) => pieceFrom(shape, components)),
+          id,
+        );
       }
       scene.select(blocks.map(({ id }) => id));
     });
+  }
+
+  function fillSelected(): Promise<void> {
+    return changeBlocks(() => fill(selectedBlocks()));
   }
 
   // --- One mesh -----------------------------------------------------------------------------------
@@ -224,9 +327,7 @@ export function activate(easel: Easel): void {
   function partsOf(block: SceneObject): SceneObject[] {
     const pieces = block.children
       .map((id) => scene.get(id)!)
-      .filter(({ tags, components }) => {
-        return tags.includes(SLOPE) || components.some(({ mesh }) => mesh === 'builtin:cube');
-      });
+      .filter((object) => object.tags.includes(SLOPE) || isPiece(object));
     return [block, ...pieces].filter(({ enabled, components }) => {
       const renderer = rendererOf(components);
       return enabled && renderer !== undefined && renderer['enabled'] !== false;
@@ -246,23 +347,18 @@ export function activate(easel: Easel): void {
       return materials.indexOf(material);
     };
 
-    // All boxes that are in line with the target become one shape. Others only within their block.
-    const boxes: SlotBox[] = [];
+    // All pieces that are in line with the target become one shape. Others only within their block.
+    const shapes: SlotShape[] = [];
     const triangles: Triangle[] = [];
     for (const block of blocks) {
       const shown = partsOf(block);
       const pieces = piecesOf(block).filter(({ id }) => shown.some((part) => part.id === id));
-      const own = pieces.map((piece) => ({ box: piece.box, slot: slotOf(piece) }));
+      const own = pieces.map((piece) => ({ shape: piece.shape, slot: slotOf(piece) }));
       const move = mapping((point) => scene.toLocal(target.id, scene.toWorld(block.id, point)));
       if (move.isInLine) {
-        boxes.push(
-          ...own.map(({ box, slot }) => {
-            const corners = [move.point(box.min), move.point(box.max)];
-            return { box: boundsOf(corners.map((p) => ({ min: p, max: p }))), slot };
-          }),
-        );
+        shapes.push(...own.map(({ shape, slot }) => ({ shape: move.shape(shape), slot })));
       } else {
-        triangles.push(...outsideOf(own).map((triangle) => move.triangle(triangle)));
+        triangles.push(...outsideOfShapes(own).map((triangle) => move.triangle(triangle)));
       }
       for (const part of shown.filter(({ id }) => !pieces.some((piece) => piece.id === id))) {
         const entity = sceneView.entityOf(part.id);
@@ -270,29 +366,22 @@ export function activate(easel: Easel): void {
         if (drawn.length === 0) throw new Error(`${part.name} is not loaded yet. Try again.`);
         const toTarget = mapping((point) => scene.toLocal(target.id, point));
         triangles.push(
-          ...drawn.map(({ points, slot }) =>
-            toTarget.triangle({ points, slot: slotOf(part, slot) }),
+          ...drawn.map((triangle) =>
+            toTarget.triangle({ ...triangle, slot: slotOf(part, triangle.slot) }),
           ),
         );
       }
     }
-    const { mesh, slots } = meshOf([...outsideOf(boxes), ...triangles]);
+    const { mesh, slots } = meshOf([...outsideOfShapes(shapes), ...triangles]);
     const path = newMeshPath(target.name);
     await easel.assets.writeMesh(path, mesh);
-    if (![target, ...parts].every(({ id }) => scene.get(id))) {
-      throw new Error('The blocks were changed meanwhile. Combine them again.');
-    }
+    checkStillThere([target, ...parts].map(({ id }) => id));
 
     const all = parts.flatMap(({ components }) => components);
     const collider = all.find(({ type }) => type === 'collider');
-    // Without its shape and size, which the mesh has now.
-    const kept = ['friction', 'bounciness', 'groups', 'mask', 'trigger'];
-    const given = Object.entries(collider ?? {}).filter(([field]) => kept.includes(field));
     const components: ComponentData[] = [
       { ...rendererOf(all)!, mesh: path, materials: slots.map((slot) => materials[slot]!) },
-      ...(collider
-        ? [{ type: 'collider', shape: 'triangle-mesh', ...Object.fromEntries(given) }]
-        : []),
+      ...(collider ? [withoutSize(collider, { shape: 'triangle-mesh' })] : []),
     ];
     scene.step('Combine into One Mesh', () => {
       const isBlock = (id: string): boolean => blocks.some((block) => block.id === id);
@@ -340,62 +429,91 @@ export function activate(easel: Easel): void {
     return whole;
   };
 
-  /** The block that is dragged, from the first cell to the last, or the cell under the mouse. */
-  let floor: { start: Vec3; end: Vec3; isDragged: boolean } | null = null;
+  /** A tool that is dragged on a floor, and adds something with the Height on it. */
+  function addFloorTool(tool: {
+    id: string;
+    title: string;
+    icon: `<svg${string}`;
+    shortcut: string;
+    hint: string;
+    round: Axis | null;
+    /** From where to where it goes on X and Z, if it is dragged between two places. */
+    rangeOf(start: Vec3, end: Vec3): readonly [[number, number], [number, number]];
+    sizeText(size: Vec3): string;
+  }): void {
+    /** Where the drag started and is now, or the place under the mouse. */
+    let floor: { start: Vec3; end: Vec3; isDragged: boolean } | null = null;
+    const newSolid = (start: Vec3, end: Vec3, height: number): Solid => {
+      const [[minX, maxX], [minZ, maxZ]] = tool.rangeOf(start, end);
+      const box: Box = { min: [minX, start[1], minZ], max: [maxX, start[1] + height, maxZ] };
+      return { box, round: tool.round };
+    };
+    sceneView.addTool({
+      ...tool,
+      pointerDown: (pointer) => {
+        const start = floorUnder(pointer);
+        floor = start && { start, end: start, isDragged: true };
+        turned = 0;
+      },
+      wheel: (steps) => {
+        if (!floor?.isDragged) return false;
+        const lines = wholeSteps(steps);
+        if (lines === 0) return true;
+        const { grid } = settings;
+        const height = Math.max(grid, lineFrom(settings.height, lines, grid));
+        change({ height: Math.min(MAX_HEIGHT, height) });
+        if (heightField) heightField.value = settings.height;
+        return true;
+      },
+      pointerMove: (pointer) => {
+        if (pointer.isDown) {
+          const end = floor && pointer.onGround(floor.start[1]);
+          if (floor && end) floor.end = end;
+        } else {
+          const start = floorUnder(pointer);
+          floor = start && { start, end: start, isDragged: false };
+        }
+      },
+      pointerUp: () => {
+        const placed = floor && newSolid(floor.start, floor.end, settings.height);
+        floor = null;
+        if (placed) addBlock(tool.title, [placed]).catch(tell);
+      },
+      cancel: () => (floor = null),
+      deactivate: () => (floor = null),
+      draw: (draw) => {
+        if (!floor) return;
+        const { start, end, isDragged } = floor;
+        const solid = newSolid(start, end, isDragged ? settings.height : 0);
+        for (const [from, to] of linesOf(solid)) draw.line(from, to, BLUE);
+        if (isDragged) draw.label(solid.box.max, tool.sizeText(sizeOf(solid.box)));
+      },
+    });
+  }
 
-  const newBox = ({ start, end }: { start: Vec3; end: Vec3 }): Box => {
-    const [minX, maxX] = cellRange(start[0], end[0], settings.grid);
-    const [minZ, maxZ] = cellRange(start[2], end[2], settings.grid);
-    return { min: [minX, start[1], minZ], max: [maxX, start[1] + settings.height, maxZ] };
-  };
-
-  sceneView.addTool({
+  addFloorTool({
     id: 'block',
     title: 'Block',
     icon: BLOCK_ICON,
     shortcut: 'B',
     hint: 'Drag on the ground or on top of something to add a block, and turn the wheel meanwhile to change its height. Esc stops.',
-    pointerDown: (pointer) => {
-      const start = floorUnder(pointer);
-      floor = start && { start, end: start, isDragged: true };
-      turned = 0;
-    },
-    wheel: (steps) => {
-      if (!floor?.isDragged) return false;
-      const lines = wholeSteps(steps);
-      if (lines === 0) return true;
-      const { grid } = settings;
-      const height = Math.max(grid, lineFrom(settings.height, lines, grid));
-      change({ height: Math.min(MAX_HEIGHT, height) });
-      if (heightField) heightField.value = settings.height;
-      return true;
-    },
-    pointerMove: (pointer) => {
-      if (pointer.isDown) {
-        const end = floor && pointer.onGround(floor.start[1]);
-        if (floor && end) floor.end = end;
-      } else {
-        const start = floorUnder(pointer);
-        floor = start && { start, end: start, isDragged: false };
-      }
-    },
-    pointerUp: () => {
-      if (floor) addBlock('Block', [newBox(floor)]);
-      floor = null;
-    },
-    cancel: () => (floor = null),
-    deactivate: () => (floor = null),
-    draw: (draw) => {
-      if (!floor) return;
-      const { min, max } = newBox(floor);
-      if (floor.isDragged) {
-        draw.box(min, max, BLUE);
-        const [width, height, depth] = sizeOf({ min, max });
-        draw.label(max, `${width} × ${height} × ${depth}`);
-      } else {
-        draw.box(min, [max[0], min[1], max[2]], BLUE);
-      }
-    },
+    round: null,
+    rangeOf: (start, end) => [
+      cellRange(start[0], end[0], settings.grid),
+      cellRange(start[2], end[2], settings.grid),
+    ],
+    sizeText: (size) => size.join(' × '),
+  });
+
+  addFloorTool({
+    id: 'cylinder',
+    title: 'Cylinder',
+    icon: CYLINDER_ICON,
+    shortcut: 'C',
+    hint: 'Drag from the middle to the edge, on the ground or on top of something, to add a cylinder, and turn the wheel meanwhile to change its height. Esc stops.',
+    round: 1,
+    rangeOf: (start, end) => circleRange(start, end, [0, 2], settings.grid),
+    sizeText: ([width, height]) => `⌀ ${width} × ${height}`,
   });
 
   /** Where a block would stand: on the ground, or on what is under the mouse. */
@@ -499,7 +617,10 @@ export function activate(easel: Easel): void {
       const height = Math.round(((climb.high - climb.low) / steps.length) * 1000) / 1000;
       return `${steps.length} steps, ${height} × ${settings.stepDepth}, ${widthOf(climb)} wide`;
     },
-    add: (climb) => addBlock('Stairs', newSteps(climb), [STAIRS]),
+    add: (climb) => {
+      const steps = newSteps(climb).map((box): Solid => ({ box, round: null }));
+      addBlock('Stairs', steps, [STAIRS]).catch(tell);
+    },
   });
 
   function newSteps(climb: Climb): Box[] {
@@ -531,53 +652,78 @@ export function activate(easel: Easel): void {
     easel.notify(error instanceof Error ? error.message : String(error));
   }
 
-  let cut: DraggedCut | null = null;
-  /** Whether it is dragged, and not only under the mouse. */
-  let isCutting = false;
-  const stopCutting = (): void => {
-    [cut, isCutting] = [null, false];
-  };
-  const holeOfCut = (): Box | null => cut && holeOf(cut, settings.grid, settings.depth);
+  function addCutTool(tool: {
+    id: string;
+    title: string;
+    icon: `<svg${string}`;
+    shortcut: string;
+    hint: string;
+    isRound: boolean;
+  }): void {
+    let cut: DraggedCut | null = null;
+    /** Whether it is dragged, and not only under the mouse. */
+    let isCutting = false;
+    const stop = (): void => {
+      [cut, isCutting] = [null, false];
+    };
+    const place = (pointer: ToolPointer): void => {
+      const side = sideUnder(pointer);
+      cut = side && { ...side, isRound: tool.isRound };
+    };
+    const holeOfCut = (): Solid | null => {
+      const box = cut && holeOf(cut, settings.grid, settings.depth);
+      return cut && box && { box, round: tool.isRound ? cut.axis : null };
+    };
+    sceneView.addTool({
+      ...tool,
+      pointerDown: (pointer) => {
+        place(pointer);
+        isCutting = cut !== null;
+        turned = 0;
+      },
+      wheel: (steps) => {
+        if (!cut || !isCutting) return false;
+        const whole = wholeSteps(steps);
+        if (whole === 0) return true;
+        change({ depth: deeper(cut, settings.grid, settings.depth, whole) });
+        if (depthField) depthField.value = settings.depth;
+        return true;
+      },
+      pointerMove: (pointer) => {
+        if (!pointer.isDown) return place(pointer);
+        const end = cut && pointer.onPlane(cut.point, cut.normal);
+        if (cut && end) cut.end = scene.toLocal(cut.block, end);
+      },
+      pointerUp: () => {
+        const [block, hole] = [cut?.block, holeOfCut()];
+        stop();
+        if (block && hole) void changeBlocks(() => cutOut(block, hole));
+      },
+      cancel: stop,
+      deactivate: stop,
+      draw: (draw) => {
+        const hole = holeOfCut();
+        if (cut && hole) drawHole(draw, cut.block, hole);
+      },
+    });
+  }
 
-  sceneView.addTool({
+  addCutTool({
     id: 'cut',
     title: 'Cut Out',
     icon: CUT_ICON,
     shortcut: 'Shift+B',
-    hint: 'Drag on the side of a block to cut a door, a window or a hole, and turn the wheel meanwhile to change its depth. Esc stops.',
-    pointerDown: (pointer) => {
-      cut = sideUnder(pointer);
-      isCutting = cut !== null;
-      turned = 0;
-    },
-    wheel: (steps) => {
-      if (!cut || !isCutting) return false;
-      const whole = wholeSteps(steps);
-      if (whole === 0) return true;
-      change({ depth: deeper(cut, settings.grid, settings.depth, whole) });
-      if (depthField) depthField.value = settings.depth;
-      return true;
-    },
-    pointerMove: (pointer) => {
-      if (!pointer.isDown) {
-        cut = sideUnder(pointer);
-        return;
-      }
-      const end = cut && pointer.onPlane(cut.point, cut.normal);
-      if (cut && end) cut.end = scene.toLocal(cut.block, end);
-    },
-    pointerUp: () => {
-      const block = cut && scene.get(cut.block);
-      const hole = holeOfCut();
-      stopCutting();
-      if (block && hole) cutOut(block, hole);
-    },
-    cancel: stopCutting,
-    deactivate: stopCutting,
-    draw: (draw) => {
-      const hole = holeOfCut();
-      if (cut && hole) drawBox(draw, cut.block, hole);
-    },
+    hint: 'Drag on the side of a block or cylinder to cut a door, a window or a hole, and turn the wheel meanwhile to change its depth. Esc stops.',
+    isRound: false,
+  });
+
+  addCutTool({
+    id: 'round-cut',
+    title: 'Round Cut Out',
+    icon: ROUND_CUT_ICON,
+    shortcut: 'Shift+C',
+    hint: 'Drag from the middle to the edge of a round hole, on the side of a block or cylinder, and turn the wheel meanwhile to change its depth. Esc stops.',
+    isRound: true,
   });
 
   function sideUnder(pointer: ToolPointer): DraggedCut | null {
@@ -591,25 +737,30 @@ export function activate(easel: Easel): void {
     const direction = minus(scene.toLocal(block.id, plus(point, normal)), start);
     const axis = mainAxis(direction);
     const isAtMax = direction[axis] > 0;
+    // On a round side, the hole goes along the nearest axis and not to the middle.
+    const ahead: Vec3 = [...start];
+    ahead[axis] += isAtMax ? 1 : -1;
     return {
       block: block.id,
-      boxes: pieces.map(({ box }) => box),
-      axis,
-      isAtMax,
-      side: (isAtMax ? piece.box.max : piece.box.min)[axis],
+      boxes: pieces.map(({ shape }) => shape.base.box),
+      ...sideOf(piece.shape, start, axis, isAtMax),
       point,
-      normal,
+      normal: minus(scene.toWorld(block.id, ahead), scene.toWorld(block.id, start)),
       start,
       end: start,
     };
   }
 
-  function drawBox(draw: Draw, block: string, box: Box): void {
-    for (const [from, to] of edgesOf(box)) {
+  function drawHole(draw: Draw, block: string, hole: Solid): void {
+    for (const [from, to] of linesOf(hole)) {
       draw.line(scene.toWorld(block, from), scene.toWorld(block, to), RED);
     }
-    const [width, height, depth] = sizeOf(box);
-    draw.label(scene.toWorld(block, box.max), `${width} × ${height} × ${depth}`);
+    const size = sizeOf(hole.box);
+    const text =
+      hole.round === null
+        ? size.join(' × ')
+        : `⌀ ${size[(hole.round + 1) % 3]} × ${size[hole.round]}`;
+    draw.label(scene.toWorld(block, hole.box.max), text);
   }
 
   // --- Sidebar, Inspector and menu ----------------------------------------------------------------
@@ -638,7 +789,7 @@ export function activate(easel: Easel): void {
         max: MAX_HEIGHT,
         step: 0.1,
         slider: true,
-        tip: 'Of new blocks, in metres. The wheel changes it while you drag a block.',
+        tip: 'Of new blocks and cylinders, in metres. The wheel changes it while you drag one.',
         onChange: (value) => change({ height: value }),
       });
       heightField = height;
@@ -655,7 +806,7 @@ export function activate(easel: Easel): void {
         ui.row('Material', material),
         ui.checkbox('Collision', {
           value: settings.collision,
-          tip: 'Gives new blocks, stairs and slopes colliders',
+          tip: 'Gives new blocks, cylinders, stairs and slopes colliders',
           onChange: (collision) => change({ collision }),
         }).element,
       );
@@ -713,7 +864,7 @@ export function activate(easel: Easel): void {
         onChange: (value) => change({ depth: value }),
       });
       depthField = depth;
-      element.append(depth.element, ui.note('A depth of 0 cuts through the whole block.'));
+      element.append(depth.element, ui.note('A depth of 0 cuts all the way through.'));
     },
   });
 
@@ -725,11 +876,11 @@ export function activate(easel: Easel): void {
 
   /** Buttons for the selected blocks, which are disabled while they have nothing to do. */
   function mountActions(element: HTMLElement): () => void {
-    const fillButton = ui.button('Fill Cutouts', () => fill(selectedBlocks()), {
-      tip: 'Makes each block one box again',
+    const fillButton = ui.button('Fill Cutouts', fillSelected, {
+      tip: 'Makes each block one box or cylinder again',
     });
     const combineButton = ui.button('Combine into One Mesh', combine, {
-      tip: 'Makes one object with one mesh of the selected blocks, stairs and slopes',
+      tip: 'Makes one object with one mesh of the selected blocks, cylinders, stairs and slopes',
     });
     const update = (): void => {
       fillButton.disabled = !selectedBlocks().some(isCut);
@@ -760,9 +911,15 @@ export function activate(easel: Easel): void {
           text.textContent = 'A slope';
           return;
         }
-        const size = sizeOf(boundsOf(pieces.map(({ box }) => box))).join(' × ');
-        const count = pieces.length === 1 ? 'one box' : `${pieces.length} boxes`;
-        text.textContent = `${size} m, made of ${count}`;
+        const size = sizeOf(boundsOf(pieces.map(({ shape }) => shape.base.box))).join(' × ');
+        const form = pieces.some(({ shape }) => shape.base.round !== null) ? 'cylinder' : 'box';
+        const cuts = pieces.reduce((sum, { shape }) => sum + shape.cuts.length, 0);
+        const count = pieces.length === 1 ? `one ${form}` : `${pieces.length} pieces`;
+        const holes =
+          pieces.length > 1 || cuts === 0
+            ? ''
+            : ` with ${cuts} ${cuts === 1 ? 'cutout' : 'cutouts'}`;
+        text.textContent = `${size} m, made of ${count}${holes}`;
       };
       element.append(text);
       update();
@@ -780,7 +937,7 @@ export function activate(easel: Easel): void {
     title: 'Fill Cutouts',
     forObjects: true,
     enabled: () => selectedBlocks().some(isCut),
-    run: () => fill(selectedBlocks()),
+    run: fillSelected,
   });
   easel.commands.add({
     id: 'combine',
@@ -803,11 +960,34 @@ function rendererOf(components: readonly ComponentData[]): ComponentData | undef
   return components.find(({ type }) => type === 'mesh-renderer');
 }
 
+/** Whether an object is a box or cylinder of a block, also if it is cut. */
+function isPiece({ tags, components }: SceneObject): boolean {
+  return hasShape(tags) || rendererOf(components)?.['mesh'] === 'builtin:cube';
+}
+
+/** The collider of a piece, with what the user set except for its form. */
+function colliderOf(shape: Shape, collider: ComponentData): ComponentData {
+  if (isPlainBox(shape)) {
+    return (collider['shape'] ?? 'box') === 'box' ? collider : withoutSize(collider, {});
+  }
+  const form =
+    shape.cuts.length === 0 ? { shape: 'cylinder', height: 1 } : { shape: 'triangle-mesh' };
+  const { enabled = true } = collider;
+  return { ...withoutSize(collider, form), ...(enabled ? {} : { enabled }) };
+}
+
+function withoutSize(collider: ComponentData, form: object): ComponentData {
+  const kept = ['friction', 'bounciness', 'groups', 'mask', 'trigger'];
+  const given = Object.entries(collider).filter(([field]) => kept.includes(field));
+  return { type: 'collider', ...form, ...Object.fromEntries(given) };
+}
+
 /** Moves between two spaces, of which it only has to ask about four points. */
 function mapping(move: (point: Vec3) => Vec3): {
   /** Whether boxes stay boxes: it only turns by quarters. */
   isInLine: boolean;
-  point(point: Vec3): Vec3;
+  /** Only if it is in line. */
+  shape(shape: Shape): Shape;
   triangle(triangle: Triangle): Triangle;
 } {
   const origin = move([0, 0, 0]);
@@ -820,13 +1000,23 @@ function mapping(move: (point: Vec3) => Vec3): {
   ).map((axis) => minus(move(axis), origin)) as [Vec3, Vec3, Vec3];
   const point = ([a, b, c]: Vec3): Vec3 =>
     [0, 1, 2].map((i) => origin[i]! + x[i]! * a + y[i]! * b + z[i]! * c) as Vec3;
+  const solid = ({ box, round }: Solid): Solid => ({
+    box: boundsOf([box.min, box.max].map(point).map((p) => ({ min: p, max: p }))),
+    round: round === null ? null : mainAxis([x, y, z][round]!),
+  });
   const isInLine = [x, y, z].every(
     (axis) => axis.filter((value) => Math.abs(value) > 1e-4).length === 1,
   );
   return {
     isInLine,
-    point,
-    triangle: ({ points, slot }) => ({ points: points.map(point) as Triangle['points'], slot }),
+    shape: ({ base, cuts }) => ({ base: solid(base), cuts: cuts.map(solid) }),
+    triangle: ({ points, normals, ...rest }) => ({
+      ...rest,
+      points: points.map(point) as Triangle['points'],
+      ...(normals
+        ? { normals: normals.map((n) => turnNormal(n, [x, y, z])) as Triangle['normals'] & {} }
+        : {}),
+    }),
   };
 }
 

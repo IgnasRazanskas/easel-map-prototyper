@@ -1,0 +1,120 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { Hit, SceneObject, ToolPointer, Vec3 } from '../editor/easel';
+import { activate } from '../editor/index';
+import { createFakeEasel } from './fake-easel';
+
+let fake: ReturnType<typeof createFakeEasel>;
+beforeEach(() => {
+  fake = createFakeEasel();
+  activate(fake.easel);
+});
+
+/** Drags a tool between two places, which are on the same side of an object if there is a hit. */
+async function drag(tool: string, from: Vec3, to: Vec3, hit?: Pick<Hit, 'id' | 'normal'>) {
+  const pointer = (point: Vec3, isDown: boolean) =>
+    ({
+      isDown,
+      hit: () => (hit ? { ...hit, point, distance: 1 } : null),
+      onGround: () => point,
+      onPlane: () => point,
+    }) as unknown as ToolPointer;
+  const { pointerDown, pointerMove, pointerUp } = fake.tools.get(tool)!;
+  pointerDown!(pointer(from, true));
+  pointerMove!(pointer(to, true));
+  pointerUp!(pointer(to, false));
+  // What it does can write files first.
+  await new Promise((resolve) => setTimeout(resolve));
+}
+
+const pieces = (): SceneObject[] =>
+  fake.easel.scene.objects().filter(({ name }) => name === 'Piece');
+const block = (): SceneObject => fake.easel.scene.get(fake.easel.scene.selection[0]!)!;
+const UP: Vec3 = [0, 1, 0];
+
+it('adds a cylinder from its middle to its edge', async () => {
+  await drag('cylinder', [0, 0, 0], [1.1, 0, 0]);
+  expect(block()).toMatchObject({ name: 'Cylinder', position: [0, 0, 0], tags: ['map-block'] });
+  expect(pieces()).toMatchObject([
+    {
+      position: [0, 1.5, 0],
+      scale: [2, 3, 2],
+      components: [
+        { type: 'mesh-renderer', mesh: 'map-prototyper/Cylinder Piece.mesh.glb' },
+        { type: 'collider', shape: 'cylinder', height: 1 },
+      ],
+    },
+  ]);
+  // All cylinders share one mesh.
+  await drag('cylinder', [5, 0, 0], [5.5, 0, 0]);
+  expect(fake.written).toHaveLength(1);
+});
+
+it('makes a pipe of a cylinder, with a hole in its side, and fills it again', async () => {
+  const { scene } = fake.easel;
+  await drag('cylinder', [0, 0, 0], [1, 0, 0]);
+  await drag('round-cut', [0.1, 3, 0], [0.6, 3, 0], { id: pieces()[0]!.id, normal: UP });
+  expect(pieces()).toMatchObject([
+    { scale: [2, 3, 2], tags: ['map-cylinder', 'map-cut y -0.25 -0.5 -0.25 0.25 0.5 0.25'] },
+  ]);
+  expect(pieces()[0]!.components).toMatchObject([
+    { mesh: fake.written[1]!.path },
+    { shape: 'triangle-mesh' },
+  ]);
+  expect(pieces()[0]!.components[1]).not.toHaveProperty('height');
+
+  await drag('cut', [0.95, 0.1, 0.1], [0.95, 0.1, 0.1], {
+    id: pieces()[0]!.id,
+    normal: [0.95, 0, 0.3],
+  });
+  expect(pieces()[0]!.tags).toHaveLength(3);
+
+  scene.select([block().id]);
+  expect(fake.commands.get('fill')!.enabled!()).toBe(true);
+  await fake.commands.get('fill')!.run();
+  expect(pieces()).toMatchObject([{ scale: [2, 3, 2], tags: ['map-cylinder'] }]);
+  expect(pieces()[0]!.components[1]).toEqual({ type: 'collider', shape: 'cylinder', height: 1 });
+  expect(fake.commands.get('fill')!.enabled!()).toBe(false);
+});
+
+it('cuts round holes in a wall, which share a mesh, and only makes one of what is around', async () => {
+  await drag('block', [0.1, 0, 0.1], [3.9, 0, 0.1]);
+  const front = (): Pick<Hit, 'id' | 'normal'> => {
+    const wall = pieces().find(({ tags }) => tags.length === 0)!;
+    return { id: wall.id, normal: [0, 0, -1] };
+  };
+  await drag('round-cut', [1, 1.5, 0], [1.5, 1.5, 0], front());
+  const isCube = ({ components }: SceneObject): boolean =>
+    components[0]!['mesh'] === 'builtin:cube';
+  expect(pieces().filter(isCube)).toHaveLength(4);
+  expect(pieces().filter((piece) => !isCube(piece))).toMatchObject([{ scale: [1, 1, 0.5] }]);
+  await drag('round-cut', [3, 1.5, 0], [3.25, 1.5, 0], front());
+  expect(pieces().filter((piece) => !isCube(piece))).toHaveLength(2);
+  expect(fake.written).toHaveLength(1);
+
+  await fake.commands.get('fill')!.run();
+  expect(pieces()).toMatchObject([{ position: [0, 1.5, 0], scale: [4, 3, 0.5], tags: [] }]);
+});
+
+it('deletes a cylinder of which nothing is left, and cuts one after the other', async () => {
+  await drag('cylinder', [0, 0, 0], [0.5, 0, 0]);
+  const hit = { id: pieces()[0]!.id, normal: UP };
+  void drag('round-cut', [0, 3, 0], [0.25, 3, 0], hit);
+  await drag('round-cut', [0, 3, 0], [2, 3, 0], hit);
+  await vi.waitFor(() => expect(fake.easel.scene.objects()).toEqual([]));
+});
+
+it('combines a turned pipe with the wall that it touches', async () => {
+  const { scene } = fake.easel;
+  await drag('cylinder', [0, 0, 0], [1, 0, 0]);
+  await drag('round-cut', [0, 3, 0], [0.5, 3, 0], { id: pieces()[0]!.id, normal: UP });
+  const pipe = block().id;
+  await drag('block', [1.1, 0, -0.9], [1.9, 0, 0.9]);
+  scene.update([{ id: pipe, rotation: [0, 90, 0] }]);
+  scene.select([pipe, block().id]);
+  await fake.commands.get('combine')!.run();
+  const { path, mesh } = fake.written.at(-1)!;
+  expect(path).toBe('map-prototyper/Block.mesh.glb');
+  expect(Array.from(mesh.positions).every(Number.isFinite)).toBe(true);
+  expect(mesh.normals).toHaveLength(mesh.positions.length);
+  expect(scene.objects()).toHaveLength(1);
+});

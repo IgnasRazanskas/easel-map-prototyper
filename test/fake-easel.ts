@@ -5,6 +5,7 @@ import type {
   MeshData,
   NewObject,
   SceneObject,
+  ToolOptions,
   Vec3,
 } from '../editor/easel';
 
@@ -17,6 +18,7 @@ type Stored = { -readonly [K in keyof SceneObject]: SceneObject[K] };
 export function createFakeEasel() {
   const objects = new Map<string, Stored>();
   const commands = new Map<string, CommandOptions>();
+  const tools = new Map<string, ToolOptions>();
   const written: { path: string; mesh: MeshData }[] = [];
   let selection: readonly string[] = [];
 
@@ -93,7 +95,14 @@ export function createFakeEasel() {
       toLocal,
       on: () => nothing,
     },
-    sceneView: { addTool: () => nothing, addSection: () => nothing, entityOf: () => null },
+    sceneView: {
+      addTool: (tool: ToolOptions) => {
+        tools.set(tool.id, tool);
+        return nothing;
+      },
+      addSection: () => nothing,
+      entityOf: () => null,
+    },
     inspector: { addSection: () => nothing },
     commands: {
       add: (command: CommandOptions) => {
@@ -109,5 +118,5 @@ export function createFakeEasel() {
     ui: {},
     notify: () => undefined,
   } as unknown as Easel;
-  return { easel, commands, written };
+  return { easel, commands, tools, written };
 }

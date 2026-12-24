@@ -44,6 +44,14 @@ export function overlaps(a: Box, b: Box): boolean {
   });
 }
 
+/** What is in both of two boxes that overlap. */
+export function sharedBox(a: Box, b: Box): Box {
+  return {
+    min: each((axis) => Math.max(a.min[axis], b.min[axis])),
+    max: each((axis) => Math.min(a.max[axis], b.max[axis])),
+  };
+}
+
 /**
  * What is left of a box without what is in the hole: up to six boxes next to each other. The ones
  * beside the hole keep the full height, so a door leaves two posts and a lintel.
