@@ -159,3 +159,7 @@ npm run typecheck
 ```
 
 The guide to the API is the page **Extending the editor** in the documentation of Easel.
+
+## License
+
+[MIT](LICENSE)
