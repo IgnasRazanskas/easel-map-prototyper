@@ -109,7 +109,7 @@ Both surfaces have to be level. The side of something is not a place to start or
 one object with a Mesh Renderer. Of several selected blocks that is the last one; if you select an
 empty object with blocks in it, it is that one. Sides that are inside are left out, each material gets
 a slot, and images repeat once a metre. If a piece had a collider, the mesh gets one with the shape
-**Triangle Mesh**, which is for things that do not move.
+**Triangle Mesh**, which is for things that do not move. It is **Static** if all of the pieces were.
 
 Around cylinders and round holes, images repeat as often as fits without a seam. Where a round piece
 goes into another one, the sides inside stay. They are only left out where pieces lie against each other.
@@ -120,7 +120,13 @@ back, and leaves the file.
 ## How it is made
 
 A block is an object with the tag `map-block`. Its children are cubes with colliders, or meshes where something is round, so scenes and
-games need nothing of this package. Cutting replaces a cube by the smaller ones around the hole. Stairs
+games need nothing of this package.
+
+New blocks are **Static**: the game knows that they never move, and draws all their pieces together, so
+holes do not make a map slow. Untick **Static** in the Inspector on a block that a script moves, such as an
+elevator. Easel has this since API 5; in an older one, blocks are made without it.
+
+Cutting replaces a cube by the smaller ones around the hole. Stairs
 have a cube for each step, and also the tag `map-stairs`. Another one, such as `map-steps +x 0.2`,
 remembers where they go up and the **Step Height** that was asked for. All sizes are read from the pieces. All slopes share one mesh,
 `map-prototyper/Slope Piece.mesh.glb`.

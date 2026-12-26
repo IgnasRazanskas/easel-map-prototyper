@@ -49,6 +49,30 @@ it('adds a cylinder from its middle to its edge', async () => {
   expect(fake.written).toHaveLength(1);
 });
 
+it('makes new blocks static, so that the game draws them together', async () => {
+  const { scene } = fake.easel;
+  await drag('block', [0, 0, 0], [2, 0, 2]);
+  const id = block().id;
+  await drag('cut', [0.6, 3, 0.6], [1.4, 3, 1.4], { id: pieces()[0]!.id, normal: UP });
+  expect(pieces().length).toBeGreaterThan(1);
+  const isStatic = (object: object): boolean => 'static' in object && object.static === true;
+  expect([block(), ...pieces()].every(isStatic)).toBe(true);
+  expect(block().id).toBe(id);
+  fake.undo();
+  fake.undo();
+  expect(scene.objects()).toEqual([]); // it was one step with adding the block
+  await drag('slope', [0, 0, 0], [0, 3, 4]);
+  expect(scene.objects().every(isStatic)).toBe(true);
+});
+
+it('still works in an Easel that does not know of static objects', async () => {
+  fake = createFakeEasel({}, false);
+  activate(fake.easel);
+  await drag('block', [0, 0, 0], [2, 0, 2]);
+  expect(block()).toMatchObject({ name: 'Block' });
+  expect(block()).not.toHaveProperty('static');
+});
+
 it('adds a cylinder sideways on a wall, which can be cut like others', async () => {
   const { scene } = fake.easel;
   await drag('block', [0, 0, 0], [0.4, 0, 3.9]);

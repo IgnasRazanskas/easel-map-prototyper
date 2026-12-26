@@ -32,6 +32,7 @@ import type {
   Easel,
   Hit,
   NewObject,
+  ObjectChange,
   SceneObject,
   ToolPointer,
   Vec3,
@@ -203,6 +204,22 @@ export function activate(easel: Easel): void {
     ];
   }
 
+  /** Selects blocks that were just made. They never move, so the game can draw them together. */
+  function finishBlocks(ids: string[]): void {
+    ids.forEach(makeStatic);
+    scene.select(ids);
+  }
+
+  function isStatic(object: SceneObject): boolean {
+    return 'static' in object && object.static === true;
+  }
+
+  /** Does nothing in an Easel from before objects could be static, which refuses the field. */
+  function makeStatic(id: string): void {
+    const change: ObjectChange & { static: boolean } = { id, static: true };
+    if ('static' in scene.get(id)!) scene.update([change]);
+  }
+
   /** @param solids In the frame, which the block is turned like. */
   async function addBlock(
     name: string,
@@ -220,7 +237,7 @@ export function activate(easel: Easel): void {
     const { rotation } = frame;
     const position = frame.toWorld(foot);
     scene.step(`Add ${name}`, () => {
-      scene.select(scene.create([{ name, tags: [BLOCK, ...tags], position, rotation, children }]));
+      finishBlocks(scene.create([{ name, tags: [BLOCK, ...tags], position, rotation, children }]));
     });
   }
 
@@ -243,7 +260,7 @@ export function activate(easel: Easel): void {
     };
     scene.step('Add Slope', () => {
       const position: Vec3 = [x, box.min[1], z];
-      scene.select(scene.create([{ name: 'Slope', tags: [BLOCK], position, children: [piece] }]));
+      finishBlocks(scene.create([{ name: 'Slope', tags: [BLOCK], position, children: [piece] }]));
     });
   }
 
@@ -441,6 +458,8 @@ export function activate(easel: Easel): void {
         (tag) => tag !== STAIRS && !isStepsTag(tag),
       );
       scene.update([{ id: target.id, tags, components }]);
+      // An empty object that they were in did not have to be, though all in it were.
+      if (parts.every(isStatic)) makeStatic(target.id);
       scene.select([target.id]);
     });
     easel.notify(`Combined into ${path}`);

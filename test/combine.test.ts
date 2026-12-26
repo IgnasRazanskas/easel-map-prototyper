@@ -60,6 +60,21 @@ it('makes the empty parent of blocks one mesh, with a slot for each material', a
   expect(scene.objects().map(({ name }) => name)).toEqual(['House: 1', 'B', 'Lamp']);
 });
 
+it('is static if everything in it was', async () => {
+  const { scene } = fake.easel;
+  for (const isStatic of [true, false]) {
+    const own = { static: isStatic } as Partial<NewObject>;
+    const children = [
+      block('A', null, { static: true } as Partial<NewObject>),
+      block('B', null, own),
+    ];
+    const [house] = scene.create([{ name: 'House', children }]);
+    scene.select([house!]);
+    await fake.commands.get('combine')!.run();
+    expect(scene.get(house!)).toMatchObject({ children: [], static: isStatic });
+  }
+});
+
 it('puts several blocks in the last one that was selected, and keeps where they are', async () => {
   const { scene } = fake.easel;
   const ids = scene.create([

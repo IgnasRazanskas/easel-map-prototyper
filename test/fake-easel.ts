@@ -12,7 +12,8 @@ import type {
   Vec3,
 } from '../editor/easel';
 
-type Stored = { -readonly [K in keyof SceneObject]: SceneObject[K] };
+/** Being static is what was said of the object itself. */
+type Stored = { -readonly [K in keyof SceneObject]: SceneObject[K] } & { static?: boolean };
 
 /** As much of an element as this package needs, because tests have no page. */
 export class FakeElement {
@@ -45,8 +46,9 @@ export class FakeElement {
 /**
  * As much of Easel as the commands of this package need: a scene without a view.
  * @param stored The settings that the user had before.
+ * @param knowsStatic False for an Easel from before objects could be static.
  */
-export function createFakeEasel(stored: object = {}) {
+export function createFakeEasel(stored: object = {}, knowsStatic = true) {
   let objects = new Map<string, Stored>();
   const commands = new Map<string, CommandOptions>();
   const tools = new Map<string, ToolOptions>();
@@ -102,6 +104,7 @@ export function createFakeEasel(stored: object = {}) {
         rotation: data.rotation ?? [0, 0, 0],
         scale: data.scale ?? [1, 1, 1],
         components: data.components ?? [],
+        ...('static' in data ? { static: data.static as boolean } : {}),
       });
       if (parent !== null) find(parent).children = [...find(parent).children, id];
       create(data.children ?? [], id);
@@ -132,6 +135,13 @@ export function createFakeEasel(stored: object = {}) {
     return turn(moved, rotation, true).map((value, i) => value / scale[i]!) as Vec3;
   };
 
+  const isStatic = ({ static: own, parent }: Stored): boolean =>
+    own ?? (parent !== null && isStatic(find(parent)));
+  const describe = (object: Stored): SceneObject => {
+    const { static: _own, ...rest } = object;
+    return knowsStatic ? Object.assign(rest, { static: isStatic(object) }) : rest;
+  };
+
   const nothing = { remove: () => undefined };
   const control = (label: string, options: ControlOptions<unknown>) => {
     const field = { ...options, element: new FakeElement() };
@@ -140,8 +150,8 @@ export function createFakeEasel(stored: object = {}) {
   };
   const easel = {
     scene: {
-      objects: () => [...objects.values()].map((object) => ({ ...object })),
-      get: (id: string) => (objects.has(id) ? { ...find(id) } : null),
+      objects: () => [...objects.values()].map(describe),
+      get: (id: string) => (objects.has(id) ? describe(find(id)) : null),
       get selection() {
         return selection;
       },
@@ -152,6 +162,7 @@ export function createFakeEasel(stored: object = {}) {
       update: (changes: Parameters<Easel['scene']['update']>[0]) =>
         inStep('Edit', () => {
           for (const { id, components = [], removeComponents = [], ...fields } of changes) {
+            if ('static' in fields && !knowsStatic) throw new Error('static is not a field.');
             const object = Object.assign(find(id), fields);
             const all = new Map(object.components.map((c): [string, ComponentData] => [c.type, c]));
             for (const type of removeComponents) all.delete(type);
