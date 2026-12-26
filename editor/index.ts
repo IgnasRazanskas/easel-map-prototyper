@@ -152,16 +152,20 @@ export function activate(easel: Easel): void {
     return isPlainBox(shape) ? 'builtin:cube' : `${MESHES}${nameOf(shape)}.mesh.glb`;
   }
 
-  /** Writes the meshes of shapes that are not there yet. */
+  /**
+   * Writes the meshes of shapes that are not there yet. All at once: Easel looks at the whole project
+   * again after it wrote files, and a cut through many holes needs many.
+   */
   async function writeMeshes(shapes: readonly Shape[]): Promise<void> {
-    for (const shape of shapes.filter((other) => !isPlainBox(other))) {
-      await writeMesh(meshPathOf(shape), () => unitTriangles(shape), 0.5);
-    }
-  }
-
-  async function writeMesh(path: string, triangles: () => Triangle[], shift = 0): Promise<void> {
-    if (easel.assets.list().some((file) => file.path === path)) return;
-    await easel.assets.writeMesh(path, meshOf(triangles(), shift).mesh);
+    const missing = new Map(
+      shapes.filter((shape) => !isPlainBox(shape)).map((shape) => [meshPathOf(shape), shape]),
+    );
+    for (const { path } of easel.assets.list()) missing.delete(path);
+    await Promise.all(
+      [...missing].map(([path, shape]) =>
+        easel.assets.writeMesh(path, meshOf(unitTriangles(shape), 0.5).mesh),
+      ),
+    );
   }
 
   function selectedBlocks(): SceneObject[] {
@@ -224,7 +228,9 @@ export function activate(easel: Easel): void {
   async function addSlope(climb: Climb, box: Box): Promise<void> {
     // One mesh for all slopes, which have it in different sizes.
     const mesh = `${MESHES}Slope Piece.mesh.glb`;
-    await writeMesh(mesh, unitSlope);
+    if (!easel.assets.list().some(({ path }) => path === mesh)) {
+      await easel.assets.writeMesh(mesh, meshOf(unitSlope()).mesh);
+    }
     const [x, , z] = centerOf(box);
     const [width, height, depth] = sizeOf(box);
     const piece: NewObject = {
