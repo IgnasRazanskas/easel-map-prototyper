@@ -1,7 +1,7 @@
 {
   "name": "map-prototyper",
   "displayName": "Map Prototyper",
-  "description": "Blocks out maps right in the Scene view.\nDrag blocks and cylinders on the ground or on each other, cut doors, windows and round holes into them, make pipes, and join them with stairs and slopes. Select any of them later to change their sizes, also many at once. Combine what is done into one mesh. What it makes has lines for each metre, heights on its walls and a color for each direction, until you give it materials of your own.",
+  "description": "Blocks out maps right in the Scene view.\nDrag blocks and cylinders on the ground or on each other, cut doors, windows and round holes into them, make pipes, and join them with stairs and slopes. Select any of them later to change their sizes, also many at once. Combine what is done into one mesh. What it makes has a grid with squares of any size, heights on its walls and a color for each direction, until you give it materials of your own.",
   "version": "1.2.0",
   "license": "MIT",
   "keywords": [

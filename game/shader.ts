@@ -1,9 +1,9 @@
 /**
  * What the engine calls to get the color of a pixel, in both of its shader languages. They have to stay the
- * same, line by line. Everything is measured in metres of the world:
+ * same, line by line. Places are in the world, and measured in squares of the grid:
  *
  * - `across` and `up` are the directions on the surface in which numbers are read. Flat sides have their
- *   own, so that a metre is a metre on turned walls and on slopes too. Round sides would twist them, so
+ *   own, so that squares are as large on turned walls and on slopes too. Round sides would twist them, so
  *   those take the nearest axis.
  * - Lines are as thin as asked for, but never thinner than a pixel. They get fainter instead, or they would
  *   flicker far away (“The Best Darn Grid Shader”, Ben Golus).
@@ -43,21 +43,28 @@ float prototypeDigit(vec2 point, int digit) {
   return away;
 }
 
-float prototypeNumber(vec2 place, float pixel) {
+float prototypeNumber(vec2 place, float pixel, float size) {
   vec2 point = fract(place) - vec2(0.08, 0.08);
   if (point.x < -0.02 || point.y < -0.02 || point.y > 0.16) return 0.0;
-  int value = int(floor(place.y));
-  int size = abs(value);
-  int count = size > 99 ? 3 : (size > 9 ? 2 : 1);
-  int first = value < 0 ? 1 : 0;
-  int index = int(floor((point.x + 0.02) / 0.11));
-  if (index >= count + first) return 0.0;
-  int digit = 10;
-  if (index >= first) {
-    int right = count + first - 1 - index;
-    digit = (right == 2 ? size / 100 : (right == 1 ? size / 10 : size)) % 10;
+  int height = int(floor(floor(place.y) * size * 100.0 + 0.5));
+  int first = height < 0 ? 1 : 0;
+  int rest = abs(height);
+  int decimals = rest % 100 == 0 ? 0 : (rest % 10 == 0 ? 1 : 2);
+  int whole = first + (rest >= 100000 ? 4 : (rest >= 10000 ? 3 : (rest >= 1000 ? 2 : 1)));
+  rest = decimals == 0 ? rest / 100 : (decimals == 1 ? rest / 10 : rest);
+  float end = float(whole) * 0.11;
+  float away = 1.0;
+  if (decimals > 0 && abs(point.x - end) < 0.02) {
+    away = length(point - vec2(end, 0.0)) - 0.004;
+  } else {
+    if (decimals > 0 && point.x > end) point.x -= 0.04;
+    int index = int(floor((point.x + 0.02) / 0.11));
+    int right = whole + decimals - 1 - index;
+    if (right < 0) return 0.0;
+    for (int i = 0; i < right; i++) rest /= 10;
+    int digit = index < first ? 10 : rest % 10;
+    away = prototypeDigit(point - vec2(float(index) * 0.11, 0.0), digit);
   }
-  float away = prototypeDigit(point - vec2(float(index) * 0.11, 0.0), digit);
   float soft = max(pixel, 1e-6);
   return (1.0 - smoothstep(0.01 - soft, 0.01 + soft, away)) * clamp(0.04 / soft, 0.0, 1.0);
 }
@@ -82,11 +89,12 @@ void getAlbedo() {
       across = normalize(vec3(normal.z, 0.0, -normal.x));
       up = cross(normal, across);
     }
-    vec2 place = vec2(dot(vPositionW, across), dot(vPositionW, up));
+    float size = prototype_look.w;
+    vec2 place = vec2(dot(vPositionW, across), dot(vPositionW, up)) / size;
     vec2 pixel = vec2(
       length(vec2(dot(stepX, across), dot(stepY, across))),
       length(vec2(dot(stepX, up), dot(stepY, up)))
-    );
+    ) / size;
 
     vec3 part = normal * normal;
     vec3 side = mix(vec3(0.7), vec3(1.0), step(vec3(0.0), normal));
@@ -97,7 +105,7 @@ void getAlbedo() {
     float thick = prototypeLines(place, pixel, 0.025);
     dAlbedo *= 1.0 - prototype_look.x * max(thin * 0.22, thick * 0.6);
     if (prototype_look.y > 0.5 && abs(normal.y) < 0.1) {
-      dAlbedo *= 1.0 - 0.7 * prototypeNumber(place, max(pixel.x, pixel.y));
+      dAlbedo *= 1.0 - 0.7 * prototypeNumber(place, max(pixel.x, pixel.y), size);
     }
   #endif
 }
@@ -137,21 +145,28 @@ fn prototypeDigit(point: vec2f, digit: i32) -> f32 {
   return away;
 }
 
-fn prototypeNumber(place: vec2f, pixel: f32) -> f32 {
-  let point = fract(place) - vec2f(0.08, 0.08);
+fn prototypeNumber(place: vec2f, pixel: f32, size: f32) -> f32 {
+  var point = fract(place) - vec2f(0.08, 0.08);
   if (point.x < -0.02 || point.y < -0.02 || point.y > 0.16) { return 0.0; }
-  let value = i32(floor(place.y));
-  let size = abs(value);
-  let count = select(select(1, 2, size > 9), 3, size > 99);
-  let first = select(0, 1, value < 0);
-  let index = i32(floor((point.x + 0.02) / 0.11));
-  if (index >= count + first) { return 0.0; }
-  var digit = 10;
-  if (index >= first) {
-    let right = count + first - 1 - index;
-    digit = select(select(size, size / 10, right == 1), size / 100, right == 2) % 10;
+  let height = i32(floor(floor(place.y) * size * 100.0 + 0.5));
+  let first = select(0, 1, height < 0);
+  var rest = abs(height);
+  let decimals = select(select(2, 1, rest % 10 == 0), 0, rest % 100 == 0);
+  let whole = first + select(select(select(1, 2, rest >= 1000), 3, rest >= 10000), 4, rest >= 100000);
+  rest = select(select(rest, rest / 10, decimals == 1), rest / 100, decimals == 0);
+  let end = f32(whole) * 0.11;
+  var away = 1.0;
+  if (decimals > 0 && abs(point.x - end) < 0.02) {
+    away = length(point - vec2f(end, 0.0)) - 0.004;
+  } else {
+    if (decimals > 0 && point.x > end) { point.x -= 0.04; }
+    let index = i32(floor((point.x + 0.02) / 0.11));
+    let right = whole + decimals - 1 - index;
+    if (right < 0) { return 0.0; }
+    for (var i = 0; i < right; i++) { rest /= 10; }
+    let digit = select(rest % 10, 10, index < first);
+    away = prototypeDigit(point - vec2f(f32(index) * 0.11, 0.0), digit);
   }
-  let away = prototypeDigit(point - vec2f(f32(index) * 0.11, 0.0), digit);
   let soft = max(pixel, 1e-6);
   return (1.0 - smoothstep(0.01 - soft, 0.01 + soft, away)) * clamp(0.04 / soft, 0.0, 1.0);
 }
@@ -176,11 +191,12 @@ fn getAlbedo() {
       across = normalize(vec3f(normal.z, 0.0, -normal.x));
       up = cross(normal, across);
     }
-    let place = vec2f(dot(vPositionW, across), dot(vPositionW, up));
+    let size = uniform.prototype_look.w;
+    let place = vec2f(dot(vPositionW, across), dot(vPositionW, up)) / size;
     let pixel = vec2f(
       length(vec2f(dot(stepX, across), dot(stepY, across))),
       length(vec2f(dot(stepX, up), dot(stepY, up)))
-    );
+    ) / size;
 
     let part = normal * normal;
     let side = mix(vec3f(0.7), vec3f(1.0), step(vec3f(0.0), normal));
@@ -191,7 +207,7 @@ fn getAlbedo() {
     let thick = prototypeLines(place, pixel, 0.025);
     dAlbedo = dAlbedo * (1.0 - uniform.prototype_look.x * max(thin * 0.22, thick * 0.6));
     if (uniform.prototype_look.y > 0.5 && abs(normal.y) < 0.1) {
-      dAlbedo = dAlbedo * (1.0 - 0.7 * prototypeNumber(place, max(pixel.x, pixel.y)));
+      dAlbedo = dAlbedo * (1.0 - 0.7 * prototypeNumber(place, max(pixel.x, pixel.y), size));
     }
   #endif
 }

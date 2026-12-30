@@ -2,6 +2,8 @@ import type { StandardMaterial } from 'playcanvas';
 import {
   applyLook,
   DEFAULT_LOOK,
+  MAX_SIZE,
+  MIN_SIZE,
   PROTOTYPE,
   PROTOTYPE_LOOK,
   readLook,
@@ -92,7 +94,7 @@ export function addPrototype({ assets, notify, onStop, scene, sceneView, ui }: E
   let isChanged = false;
   function change(changes: Partial<Look>): void {
     isChanged = true;
-    look = { ...look, ...changes };
+    look = readLook({ ...look, ...changes });
     if (shown) applyLook(shown, look);
     clearTimeout(writing);
     writing = setTimeout(write, WRITE_AFTER);
@@ -113,10 +115,18 @@ export function addPrototype({ assets, notify, onStop, scene, sceneView, ui }: E
     id: 'prototype',
     title: 'Prototype Material',
     mount: (element) => {
-      const lines = ui.checkbox('Metre Lines', {
+      const lines = ui.checkbox('Grid Lines', {
         value: look.lines,
-        tip: 'A line for each metre of the world, and thinner ones for each quarter of it',
+        tip: 'Lines around each square, and thinner ones for each quarter of it',
         onChange: (value) => change({ lines: value }),
+      });
+      const size = ui.number('Square Size', {
+        value: look.size,
+        min: MIN_SIZE,
+        max: MAX_SIZE,
+        step: 0.05,
+        tip: 'How wide and high a square of the material is, in metres. Blocks still snap to the Grid above.',
+        onChange: (value) => change({ size: value }),
       });
       const numbers = ui.checkbox('Height Numbers', {
         value: look.numbers,
@@ -132,9 +142,10 @@ export function addPrototype({ assets, notify, onStop, scene, sceneView, ui }: E
         tip: 'Tints each side like the axis that it points along: X red, Y green, Z blue. 0 is without.',
         onChange: (value) => change({ colors: value }),
       });
-      element.append(lines.element, numbers.element, colors.element);
+      element.append(lines.element, size.element, numbers.element, colors.element);
       refresh = () => {
         lines.value = look.lines;
+        size.value = look.size;
         numbers.value = look.numbers;
         colors.value = look.colors;
       };

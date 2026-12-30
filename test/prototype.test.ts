@@ -64,11 +64,15 @@ it('keeps what the user chose before, except for the default from before it was 
 });
 
 it('reads a look, also with mistakes in it', () => {
-  expect(readLook({ lines: false, numbers: 'yes', colors: 7 })).toEqual({
+  expect(readLook({ lines: false, size: 0, numbers: 'yes', colors: 7 })).toEqual({
     lines: false,
+    size: 0.05,
     numbers: true,
     colors: 1,
   });
+  // One from before squares had a size.
+  expect(readLook({ lines: true, numbers: true, colors: 0.3 }).size).toBe(1);
+  expect(readLook({ size: 2.5 }).size).toBe(2.5);
   expect(readLook(null)).toEqual(DEFAULT_LOOK);
 });
 
@@ -92,7 +96,7 @@ it('draws the look in a game, as the project has it', async () => {
     return { chunks, looks };
   };
   const fetched = vi.fn(async (_url: string) =>
-    Response.json({ lines: true, numbers: false, colors: 0 }),
+    Response.json({ lines: true, size: 2, numbers: false, colors: 0 }),
   );
   vi.stubGlobal('fetch', fetched);
   const stop = setup({ assets } as unknown as Parameters<typeof setup>[0]);
@@ -101,8 +105,8 @@ it('draws the look in a game, as the project has it', async () => {
   expect([chunks.glsl.has('diffusePS'), chunks.wgsl.has('diffusePS')]).toEqual([true, true]);
   await vi.waitFor(() => expect(looks).toHaveLength(2));
   expect(looks).toEqual([
-    [1, 1, DEFAULT_LOOK.colors, 0],
-    [1, 0, 0, 0],
+    [1, 1, DEFAULT_LOOK.colors, 1],
+    [1, 0, 0, 2],
   ]);
   expect(fetched).toHaveBeenCalledWith('/game/map-prototyper/Prototype.json?v=1');
   stop();
