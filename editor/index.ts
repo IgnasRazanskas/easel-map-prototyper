@@ -25,6 +25,7 @@ import {
   type StepSize,
 } from './climbs';
 import { circleRange, deeper, holeOf, type Cut } from './cuts';
+import { PROTOTYPE } from '../game/prototype';
 import type {
   ComponentData,
   Control,
@@ -41,6 +42,7 @@ import { createEdits, type Piece } from './edits';
 import { frameOn, LEVEL, type Frame } from './frames';
 import { BLOCK, colliderOf, isPiece, rendererOf, SLOPE, STAIRS, withoutSize } from './pieces';
 import { mountProperties } from './properties';
+import { addPrototype } from './prototype';
 import { addSelectTool, type Line } from './select-tool';
 import {
   cutShape,
@@ -97,7 +99,9 @@ export function activate(easel: Easel): void {
     /** Of a cutout, or 0 to go through. */
     depth: 0,
     /** The path of a material, or empty for the default one. */
-    material: '',
+    material: PROTOTYPE,
+    /** False in what was saved before there was a prototype material, when `material` was empty. */
+    knowsPrototype: false,
     collision: true,
     /** Whether cylinders point away from the face that they are dragged on, and not always up. */
     followFaces: true,
@@ -109,6 +113,10 @@ export function activate(easel: Easel): void {
     solid: true,
     ...storage.get('settings', {}),
   };
+  if (!settings.knowsPrototype) {
+    settings.material ||= PROTOTYPE;
+    settings.knowsPrototype = true;
+  }
   const change = (changes: Partial<typeof settings>): void => {
     Object.assign(settings, changes);
     storage.set('settings', settings);
@@ -195,6 +203,11 @@ export function activate(easel: Easel): void {
     ];
   }
 
+  /** Writes the material for pieces, if it is the one of this package and not there yet. */
+  async function prepareMaterial(path = settings.material): Promise<void> {
+    if (path === PROTOTYPE) await prototype.prepare();
+  }
+
   /** The components of a new piece. */
   function newComponents(mesh: string, collider: object): ComponentData[] {
     const materials = settings.material ? { materials: [settings.material] } : {};
@@ -232,7 +245,7 @@ export function activate(easel: Easel): void {
       solidShape({ min: minus(box.min, foot), max: minus(box.max, foot) }, round),
     );
     const components = newComponents('builtin:cube', {});
-    await writeMeshes(shapes);
+    await Promise.all([writeMeshes(shapes), prepareMaterial()]);
     const children = shapes.map((shape) => pieceFrom(shape, components));
     const { rotation } = frame;
     const position = frame.toWorld(foot);
@@ -248,6 +261,7 @@ export function activate(easel: Easel): void {
     if (!easel.assets.list().some(({ path }) => path === mesh)) {
       await easel.assets.writeMesh(mesh, meshOf(unitSlope()).mesh);
     }
+    await prepareMaterial();
     const [x, , z] = centerOf(box);
     const [width, height, depth] = sizeOf(box);
     const piece: NewObject = {
@@ -927,19 +941,26 @@ export function activate(easel: Easel): void {
     const button = ui.button(value === null ? '—' : nameOfMaterial(value), () => {
       const { left, bottom } = button.getBoundingClientRect();
       const take = (path: string) => () => {
-        button.textContent = nameOfMaterial(path);
-        choose(path);
+        prepareMaterial(path)
+          .then(() => {
+            button.textContent = nameOfMaterial(path);
+            choose(path);
+          })
+          .catch(tell);
       };
       const paths = easel.assets.list().map(({ path }) => path);
       ui.menu(left, bottom + 2, [
+        { label: 'Prototype', run: take(PROTOTYPE) },
         { label: 'Default', run: take('') },
         ...paths
-          .filter((path) => path.endsWith('.material.json'))
+          .filter((path) => path.endsWith('.material.json') && path !== PROTOTYPE)
           .map((path) => ({ label: path.replace('.material.json', ''), run: take(path) })),
       ]);
     });
     return button;
   }
+
+  const prototype = addPrototype(easel);
 
   sceneView.addSection({
     id: 'climbs',

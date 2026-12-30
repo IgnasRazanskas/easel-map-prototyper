@@ -53,6 +53,8 @@ export function createFakeEasel(stored: object = {}, knowsStatic = true) {
   const commands = new Map<string, CommandOptions>();
   const tools = new Map<string, ToolOptions>();
   const written: { path: string; mesh: MeshData }[] = [];
+  /** Files that are not meshes, by their paths. */
+  const files = new Map<string, string>();
   const sections = new Map<string, InspectorSectionOptions>();
   /** The controls that were made last, by their labels. */
   const controls = new Map<string, { value: unknown; onChange?(value: never): void }>();
@@ -204,7 +206,10 @@ export function createFakeEasel(stored: object = {}, knowsStatic = true) {
       },
     },
     assets: {
-      list: () => written.map(({ path }) => ({ path, size: 1 })),
+      list: () =>
+        [...written.map(({ path }) => path), ...files.keys()].map((path) => ({ path, size: 1 })),
+      write: async (path: string, text: string) => void files.set(path, text),
+      readText: async (path: string) => files.get(path)!,
       writeMesh: async (path: string, mesh: MeshData) => void written.push({ path, mesh }),
     },
     storage: { get: () => stored, set: () => undefined },
@@ -252,5 +257,5 @@ export function createFakeEasel(stored: object = {}, knowsStatic = true) {
       },
     };
   }
-  return { easel, commands, tools, written, steps, undo, inspect };
+  return { easel, commands, tools, written, files, steps, undo, inspect };
 }

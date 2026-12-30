@@ -32,6 +32,26 @@ Turn the mouse wheel while you drag a block or cylinder: each notch makes it one
 **Grid** higher or lower, from one cell to 10 m. This is **Height** in the tab, so it stays for the next blocks too, also
 if you cancel the drag. It does not change blocks that are already there; the Inspector does.
 
+## The prototype material
+
+What you make has the material **Prototype**, so that you can see how large things are and where they point:
+
+- **Metre Lines**: a line for each metre, and thinner ones for each quarter of it. They never stretch, whatever the
+  size of a block, and go on from one block to the next.
+- **Height Numbers**: on walls, how many metres each line is above the ground. They count from a height of 0
+  in the world, and not from the bottom of the block, so what stands on a roof of 3 m starts with 3.
+- **Side Colors**: a light tint in the color of the axis that a side points along, as in the gizmos: X red, Y green
+  and Z blue. Sides that point the other way are a little darker. Slopes and round sides have a mix.
+
+All three are in **Prototype Material** in the tab, for the whole project at once. A running game shows changes
+of them after the next Play.
+
+To give it to blocks from before, use **Packages ▸ Map Prototyper ▸ Select All Blocks**, then choose **Prototype** as
+the **Material** in the Inspector. Any other material replaces it in the same way, and **Default** is plain.
+
+Lines and numbers stay where they are in the world, so they slide over something that moves, such as an
+elevator. Thumbnails show the material without them.
+
 ## Changing what is there
 
 **Select** picks whole blocks, cylinders, stairs and slopes, where a click without it picks one of
@@ -120,7 +140,13 @@ back, and leaves the file.
 ## How it is made
 
 A block is an object with the tag `map-block`. Its children are cubes with colliders, or meshes where something is round, so scenes and
-games need nothing of this package.
+games need nothing of this package but the look of the prototype material.
+
+That is one material for everything, `public/map-prototyper/Prototype.material.json`, and
+`public/map-prototyper/Prototype.json` has what is chosen in the tab: `lines` and `numbers` are true or false, and
+`colors` is from 0 to 1. The package draws the lines, numbers and tints in the shader from the place in the world,
+without images. So all pieces share the material in every size, and **Static** ones are still drawn together.
+In a project without this package, the material is plain light grey. Its **Color** can be changed, but images in it are not shown.
 
 New blocks are **Static**: the game knows that they never move, and draws all their pieces together, so
 holes do not make a map slow. Untick **Static** in the Inspector on a block that a script moves, such as an
@@ -148,6 +174,8 @@ collider with the shape **Triangle Mesh**.
 - [`editor/solids.ts`](editor/solids.ts) makes the surface of cylinders, and of what has round holes.
 - [`editor/frames.ts`](editor/frames.ts) turns what is made for the ground so that it stands on a wall.
 - [`editor/cuts.ts`](editor/cuts.ts) finds out what a cutout takes away.
+- [`editor/prototype.ts`](editor/prototype.ts) writes the prototype material, and shows it in the Scene view.
+  [`game/index.ts`](game/index.ts) shows it in games, and [`game/shader.ts`](game/shader.ts) is what both draw.
 - [`editor/climbs.ts`](editor/climbs.ts) finds out where stairs and slopes go.
 - [`editor/surfaces.ts`](editor/surfaces.ts) reads the triangles in the scene and makes the combined mesh.
 - `editor/easel.d.ts` has the types of the API. **Update Types** in the Package Manager writes it.
