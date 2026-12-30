@@ -11,5 +11,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["editor", "test"]
+  "include": ["editor", "game", "test"]
 }
