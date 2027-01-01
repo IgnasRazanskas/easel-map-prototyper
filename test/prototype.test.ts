@@ -1,7 +1,14 @@
+import type { MeshInstance } from 'playcanvas';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ToolPointer, Vec3 } from '../editor/easel';
 import { activate } from '../editor/index';
-import { DEFAULT_LOOK, PROTOTYPE, PROTOTYPE_LOOK, readLook } from '../game/prototype';
+import {
+  DEFAULT_LOOK,
+  PROTOTYPE,
+  PROTOTYPE_LOOK,
+  readLook,
+  startAtBottom,
+} from '../game/prototype';
 import { setup } from '../game/index';
 import { createFakeEasel } from './fake-easel';
 
@@ -76,6 +83,34 @@ it('reads a look, also with mistakes in it', () => {
   expect(readLook(null)).toEqual(DEFAULT_LOOK);
 });
 
+it('starts the squares of each block at its bottom, the same for all of its pieces', () => {
+  const bottoms: Record<string, number> = {};
+  /** What is drawn, from the height where each object starts. All are 1 m high. */
+  const heights: Record<string, number> = { post: 2.5, lintel: 4.5, other: 0.70000001, plain: 3 };
+  const meshesOf = (id: string) =>
+    id in heights
+      ? [
+          {
+            aabb: { center: { y: heights[id]! + 0.5 }, halfExtents: { y: 0.5 } },
+            setParameter: (_: string, value: number) => (bottoms[id] = value),
+          } as unknown as MeshInstance,
+        ]
+      : null;
+  const mesh = { type: 'mesh-renderer', materials: [PROTOTYPE] };
+  const objects = [
+    { id: 'wall', parent: null, tags: ['map-block'], components: [] },
+    { id: 'post', parent: 'wall', components: [mesh] },
+    { id: 'lintel', parent: 'wall', components: [mesh] },
+    { id: 'other', components: [mesh] },
+    { id: 'plain', components: [{ type: 'mesh-renderer' }] },
+  ];
+  expect(startAtBottom(objects, meshesOf)).toBe(true);
+  expect(bottoms).toEqual({ post: 2.5, lintel: 2.5, other: 0.7 });
+  // Its mesh is not there yet.
+  const loading = { id: 'loading', parent: 'wall', components: [mesh] };
+  expect(startAtBottom([...objects, loading], meshesOf)).toBe(false);
+});
+
 it('draws the look in a game, as the project has it', async () => {
   const listeners = new Set<(asset: object) => void>();
   const assets = {
@@ -87,7 +122,8 @@ it('draws the look in a game, as the project has it', async () => {
     const looks: number[][] = [];
     const resource = {
       getShaderChunks: (language: 'glsl' | 'wgsl') => chunks[language],
-      setParameter: (_: string, value: number[]) => looks.push(value),
+      setParameter: (name: string, value: number[]) =>
+        name === 'prototype_look' && looks.push(value),
       update: () => undefined,
     };
     listeners.forEach((listener) =>
@@ -99,7 +135,9 @@ it('draws the look in a game, as the project has it', async () => {
     Response.json({ lines: true, size: 2, numbers: false, colors: 0 }),
   );
   vi.stubGlobal('fetch', fetched);
-  const stop = setup({ assets } as unknown as Parameters<typeof setup>[0]);
+  const stop = setup({ assets } as unknown as Parameters<typeof setup>[0], {
+    onEntities: () => undefined,
+  });
   expect(load('Other.material.json').looks).toEqual([]);
   const { chunks, looks } = load(PROTOTYPE);
   expect([chunks.glsl.has('diffusePS'), chunks.wgsl.has('diffusePS')]).toEqual([true, true]);

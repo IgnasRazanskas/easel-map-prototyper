@@ -8,10 +8,10 @@ import {
   PROTOTYPE_LOOK,
   readLook,
   removeLook,
+  startAtBottom,
   type Look,
 } from '../game/prototype';
 import type { Easel } from './easel';
-import { rendererOf } from './pieces';
 
 /** Light grey, so that the colors of the sides can be seen. It shines little, which would hide lines. */
 const MATERIAL = {
@@ -49,30 +49,23 @@ export function addPrototype({ assets, notify, onStop, scene, sceneView, ui }: E
 
   // --- In the Scene view --------------------------------------------------------------------------
 
-  /** @returns The material, null if nothing has it, or undefined if it is not loaded yet. */
-  function findMaterial(): StandardMaterial | null | undefined {
-    let isUsed = false;
-    for (const { id, components } of scene.objects()) {
-      const materials = rendererOf(components)?.['materials'];
-      if (!Array.isArray(materials) || !materials.includes(PROTOTYPE)) continue;
-      isUsed = true;
-      const drawn = sceneView.entityOf(id)?.render?.meshInstances ?? [];
-      const found = drawn.find(({ material }) => material?.name === PROTOTYPE);
-      if (found) return found.material as StandardMaterial;
-    }
-    return isUsed ? undefined : null;
-  }
-
   let looks = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   function show(): void {
     clearTimeout(timer);
-    const material = findMaterial();
+    let material: StandardMaterial | null = null;
+    const isComplete = startAtBottom(scene.objects(), (id) => {
+      const drawn = sceneView.entityOf(id)?.render?.meshInstances ?? [];
+      const found = drawn.find((mesh) => mesh.material?.name === PROTOTYPE);
+      if (!found) return null;
+      material ??= found.material as StandardMaterial;
+      return drawn;
+    });
     if (material && material !== shown) {
       shown = material;
       applyLook(material, look);
     }
-    if (material === undefined && ++looks < MAX_LOOKS) timer = setTimeout(show, LOOK_AGAIN);
+    if (!isComplete && ++looks < MAX_LOOKS) timer = setTimeout(show, LOOK_AGAIN);
   }
   const lookAgain = (): void => {
     looks = 0;
@@ -130,7 +123,7 @@ export function addPrototype({ assets, notify, onStop, scene, sceneView, ui }: E
       });
       const numbers = ui.checkbox('Height Numbers', {
         value: look.numbers,
-        tip: 'On walls, how many metres each line is above the ground, which is at a height of 0',
+        tip: 'On walls, how many metres the bottom of each square is above the ground, which is at a height of 0',
         onChange: (value) => change({ numbers: value }),
       });
       const colors = ui.number('Side Colors', {

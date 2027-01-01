@@ -1,8 +1,7 @@
 import type { ComponentData, SceneObject } from './easel';
 import { hasShape, isPlainBox, type Shape } from './solids';
 
-/** Marks the objects that are blocks. Their children are its pieces, so games need nothing of this. */
-export const BLOCK = 'map-block';
+export { BLOCK } from '../game/prototype';
 /** Also marks the blocks that are stairs, which are not one box with holes. */
 export const STAIRS = 'map-stairs';
 /** Marks the piece of a slope. */

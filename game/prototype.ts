@@ -1,8 +1,10 @@
-import type { StandardMaterial } from 'playcanvas';
+import type { MeshInstance, StandardMaterial } from 'playcanvas';
 import { GLSL, WGSL } from './shader';
 
 /** The material that new pieces have, below `public/`. Without this package it is plain grey. */
 export const PROTOTYPE = 'map-prototyper/Prototype.material.json';
+/** The tag of the objects that are blocks. Their children are its pieces. */
+export const BLOCK = 'map-block';
 /** How it looks. It is a file of the project, because games need it too. */
 export const PROTOTYPE_LOOK = 'map-prototyper/Prototype.json';
 
@@ -11,7 +13,7 @@ export interface Look {
   lines: boolean;
   /** How wide and high a square is, in metres. */
   size: number;
-  /** On walls, how high each of the lines is in the world, in metres. */
+  /** On walls, how high the bottom of each square is in the world, in metres. */
   numbers: boolean;
   /** How much of the color of an axis is on the sides that point along it, from 0 to 1. */
   colors: number;
@@ -50,6 +52,7 @@ export function applyLook(
   material.getShaderChunks('glsl').set('diffusePS', GLSL);
   material.getShaderChunks('wgsl').set('diffusePS', WGSL);
   material.setParameter('prototype_look', [Number(lines), Number(numbers), colors, size]);
+  material.setParameter('prototype_bottom', 0);
   material.update();
 }
 
@@ -58,5 +61,52 @@ export function removeLook(material: StandardMaterial): void {
   material.getShaderChunks('glsl').delete('diffusePS');
   material.getShaderChunks('wgsl').delete('diffusePS');
   material.deleteParameter('prototype_look');
+  material.deleteParameter('prototype_bottom');
   material.update();
+}
+
+/** As much of an object as scene files and the editor both have. */
+export interface PrototypeObject {
+  readonly id: string;
+  readonly parent?: string | null;
+  readonly tags?: readonly string[];
+  readonly components: readonly ({ readonly type: string } & Record<string, unknown>)[];
+}
+
+/**
+ * Has the squares on the sides of each block start at its bottom. The pieces of a block count together,
+ * so that squares go on around a door. Anything else with the material counts by itself.
+ * @param meshesOf What an object with the material draws, or null if that is not loaded yet.
+ * @returns Whether all of them are loaded.
+ */
+export function startAtBottom(
+  objects: readonly PrototypeObject[],
+  meshesOf: (id: string) => readonly MeshInstance[] | null,
+): boolean {
+  const byId = new Map(objects.map((object) => [object.id, object]));
+  const blockOf = (object: PrototypeObject): string => {
+    for (let at: PrototypeObject | undefined = object; at; at = byId.get(at.parent ?? '')) {
+      if (at.tags?.includes(BLOCK)) return at.id;
+    }
+    return object.id;
+  };
+  const blocks = new Map<string, MeshInstance[]>();
+  let isComplete = true;
+  for (const object of objects) {
+    const renderer = object.components.find(({ type }) => type === 'mesh-renderer');
+    const materials = renderer?.['materials'];
+    if (renderer?.['enabled'] === false) continue;
+    if (!Array.isArray(materials) || !materials.includes(PROTOTYPE)) continue;
+    const meshes = meshesOf(object.id);
+    if (!meshes) isComplete = false;
+    const block = blockOf(object);
+    blocks.set(block, [...(blocks.get(block) ?? []), ...(meshes ?? [])]);
+  }
+  for (const meshes of blocks.values()) {
+    const lowest = Math.min(...meshes.map(({ aabb }) => aabb.center.y - aabb.halfExtents.y));
+    // Without tiny errors, as only meshes with the very same value are drawn together.
+    const bottom = Math.round(lowest * 1e3) / 1e3 + 0;
+    for (const mesh of meshes) mesh.setParameter('prototype_bottom', bottom);
+  }
+  return isComplete;
 }

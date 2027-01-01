@@ -42,11 +42,11 @@ if you cancel the drag. It does not change blocks that are already there; the In
 What you make has the material **Prototype**, so that you can see how large things are and where they point:
 
 - **Grid Lines**: lines around squares, and thinner ones for each quarter of a square. They never stretch, whatever the
-  size of a block, and go on from one block to the next.
+  size of a block. On its sides they start at its bottom, wherever that is, and on its top they go on from one block to the next.
 - **Square Size**: how wide and high a square is, from 0.05 to 100 m. It is 1 m at first. It only changes the look: blocks
   snap to the **Grid** of **Blocks**, so set both to the same if you want that.
-- **Height Numbers**: on walls, how many metres each line is above the ground, such as 0.5, 1 and 1.5 with squares of 0.5 m. They count from a height of 0
-  in the world, and not from the bottom of the block, so what stands on a roof of 3 m starts with 3.
+- **Height Numbers**: on walls, how many metres the bottom of each square is above the ground, such as 0, 0.5 and 1 with squares of 0.5 m. They count from a
+  height of 0 in the world, so what stands on a roof of 2.5 m has 2.5 in its lowest squares, then 3.5 with squares of 1 m.
 - **Side Colors**: a light tint in the color of the axis that a side points along, as in the gizmos: X red, Y green
   and Z blue. Sides that point the other way are a little darker. Slopes and round sides have a mix.
 
@@ -56,7 +56,10 @@ of them after the next Play.
 To give it to blocks from before, use **Packages ▸ Map Prototyper ▸ Select All Blocks**, then choose **Prototype** as
 the **Material** in the Inspector. Any other material replaces it in the same way, and **Default** is plain.
 
-Lines and numbers stay where they are in the world, so they slide over something that moves, such as an
+All pieces of a block start at the same height, so squares go on around a door. Several blocks that are combined into one mesh start at the
+lowest of them.
+
+Lines and numbers stay where they are in the world, so they slide over something that moves while the game runs, such as an
 elevator. Thumbnails show the material without them.
 
 ## Changing what is there
@@ -152,7 +155,7 @@ games need nothing of this package but the look of the prototype material.
 That is one material for everything, `public/map-prototyper/Prototype.material.json`, and
 `public/map-prototyper/Prototype.json` has what is chosen in the tab: `lines` and `numbers` are true or false, `size` is that of a square in metres, and
 `colors` is from 0 to 1. The package draws the lines, numbers and tints in the shader from the place in the world,
-without images. So all pieces share the material in every size, and **Static** ones are still drawn together.
+without images. So all pieces share the material in every size, and **Static** ones are still drawn together if their blocks start at the same height.
 In a project without this package, the material is plain light grey. Its **Color** can be changed, but images in it are not shown.
 
 New blocks are **Static**: the game knows that they never move, and draws all their pieces together, so

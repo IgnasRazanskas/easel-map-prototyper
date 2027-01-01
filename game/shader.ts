@@ -5,6 +5,8 @@
  * - `across` and `up` are the directions on the surface in which numbers are read. Flat sides have their
  *   own, so that squares are as large on turned walls and on slopes too. Round sides would twist them, so
  *   those take the nearest axis.
+ * - On sides, squares start at `prototype_bottom`: how high the bottom of the block is. Each mesh has its
+ *   own, and those with the same one can still be drawn together.
  * - Lines are as thin as asked for, but never thinner than a pixel. They get fainter instead, or they would
  *   flicker far away (“The Best Darn Grid Shader”, Ben Golus).
  * - Numbers have seven segments, like those of a clock, so they are sharp from near and need no image.
@@ -12,6 +14,7 @@
 export const GLSL = /* glsl */ `
 uniform vec3 material_diffuse;
 uniform vec4 prototype_look;
+uniform float prototype_bottom;
 
 float prototypeLines(vec2 place, vec2 pixel, float thickness) {
   vec2 width = clamp(pixel, vec2(thickness), vec2(max(thickness, 0.5)));
@@ -43,10 +46,10 @@ float prototypeDigit(vec2 point, int digit) {
   return away;
 }
 
-float prototypeNumber(vec2 place, float pixel, float size) {
+float prototypeNumber(vec2 place, float pixel, float size, float bottom) {
   vec2 point = fract(place) - vec2(0.08, 0.08);
   if (point.x < -0.02 || point.y < -0.02 || point.y > 0.16) return 0.0;
-  int height = int(floor(floor(place.y) * size * 100.0 + 0.5));
+  int height = int(floor((floor(place.y) * size + bottom) * 100.0 + 0.5));
   int first = height < 0 ? 1 : 0;
   int rest = abs(height);
   int decimals = rest % 100 == 0 ? 0 : (rest % 10 == 0 ? 1 : 2);
@@ -90,7 +93,8 @@ void getAlbedo() {
       up = cross(normal, across);
     }
     float size = prototype_look.w;
-    vec2 place = vec2(dot(vPositionW, across), dot(vPositionW, up)) / size;
+    float along = isLevel ? dot(vPositionW, up) : (vPositionW.y - prototype_bottom) / up.y;
+    vec2 place = vec2(dot(vPositionW, across), along) / size;
     vec2 pixel = vec2(
       length(vec2(dot(stepX, across), dot(stepY, across))),
       length(vec2(dot(stepX, up), dot(stepY, up)))
@@ -105,7 +109,7 @@ void getAlbedo() {
     float thick = prototypeLines(place, pixel, 0.025);
     dAlbedo *= 1.0 - prototype_look.x * max(thin * 0.22, thick * 0.6);
     if (prototype_look.y > 0.5 && abs(normal.y) < 0.1) {
-      dAlbedo *= 1.0 - 0.7 * prototypeNumber(place, max(pixel.x, pixel.y), size);
+      dAlbedo *= 1.0 - 0.7 * prototypeNumber(place, max(pixel.x, pixel.y), size, prototype_bottom);
     }
   #endif
 }
@@ -114,6 +118,7 @@ void getAlbedo() {
 export const WGSL = /* wgsl */ `
 uniform material_diffuse: vec3f;
 uniform prototype_look: vec4f;
+uniform prototype_bottom: f32;
 
 fn prototypeLines(place: vec2f, pixel: vec2f, thickness: f32) -> f32 {
   let width = clamp(pixel, vec2f(thickness), vec2f(max(thickness, 0.5)));
@@ -145,10 +150,10 @@ fn prototypeDigit(point: vec2f, digit: i32) -> f32 {
   return away;
 }
 
-fn prototypeNumber(place: vec2f, pixel: f32, size: f32) -> f32 {
+fn prototypeNumber(place: vec2f, pixel: f32, size: f32, bottom: f32) -> f32 {
   var point = fract(place) - vec2f(0.08, 0.08);
   if (point.x < -0.02 || point.y < -0.02 || point.y > 0.16) { return 0.0; }
-  let height = i32(floor(floor(place.y) * size * 100.0 + 0.5));
+  let height = i32(floor((floor(place.y) * size + bottom) * 100.0 + 0.5));
   let first = select(0, 1, height < 0);
   var rest = abs(height);
   let decimals = select(select(2, 1, rest % 10 == 0), 0, rest % 100 == 0);
@@ -192,7 +197,8 @@ fn getAlbedo() {
       up = cross(normal, across);
     }
     let size = uniform.prototype_look.w;
-    let place = vec2f(dot(vPositionW, across), dot(vPositionW, up)) / size;
+    let along = select((vPositionW.y - uniform.prototype_bottom) / up.y, dot(vPositionW, up), isLevel);
+    let place = vec2f(dot(vPositionW, across), along) / size;
     let pixel = vec2f(
       length(vec2f(dot(stepX, across), dot(stepY, across))),
       length(vec2f(dot(stepX, up), dot(stepY, up)))
@@ -207,7 +213,7 @@ fn getAlbedo() {
     let thick = prototypeLines(place, pixel, 0.025);
     dAlbedo = dAlbedo * (1.0 - uniform.prototype_look.x * max(thin * 0.22, thick * 0.6));
     if (uniform.prototype_look.y > 0.5 && abs(normal.y) < 0.1) {
-      dAlbedo = dAlbedo * (1.0 - 0.7 * prototypeNumber(place, max(pixel.x, pixel.y), size));
+      dAlbedo = dAlbedo * (1.0 - 0.7 * prototypeNumber(place, max(pixel.x, pixel.y), size, uniform.prototype_bottom));
     }
   #endif
 }
