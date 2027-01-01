@@ -11,7 +11,7 @@ folder, then **Import** and **Allow**.
 
 | Do                | How                                                                                                                                    |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Add a block       | **Block** (`B`), then drag on the ground or on top of something. The wheel changes **Height** meanwhile                                |
+| Add a block       | **Block** (`B`), then drag on the ground or on any side of something. The wheel changes **Height** meanwhile                           |
 | Add a cylinder    | **Cylinder** (`C`), then drag from its middle to its edge, on the ground or on any side of something. The wheel changes **Height** too |
 | Add stairs        | **Stairs** (`T`), then drag from one surface to a higher or lower one                                                                  |
 | Add a slope       | **Slope** (`Shift+T`), then drag from one surface to a higher or lower one                                                             |
@@ -27,6 +27,11 @@ folder, then **Import** and **Allow**.
 right-click menu of objects and in **Packages ▸ Map Prototyper**.
 
 ## Height of blocks
+
+Blocks stick out of the face that you drag them on: up from the ground, sideways from a wall, down from a ceiling, and
+tilted from a slope. **Height** in the tab is then how far they stick out. On walls and ceilings they still stand upright
+afterwards, so **Height** in the Inspector goes up. Turn off **Follow Faces** in the tab to only put blocks and cylinders on
+the ground and on level faces.
 
 Turn the mouse wheel while you drag a block or cylinder: each notch makes it one cell of the
 **Grid** higher or lower, from one cell to 10 m. This is **Height** in the tab, so it stays for the next blocks too, also
@@ -100,7 +105,7 @@ wall, make the **Grid** smaller first.
 
 Cylinders point away from the face that you drag them on: up from the ground, sideways from a wall, and
 tilted from a slope. **Height** is then how far they stick out. Next to the axes of a round side they go
-straight along the axis, so that pipes meet at right angles. Turn off **Cylinders Follow Faces** in the
+straight along the axis, so that pipes meet at right angles. Turn off **Follow Faces** in the
 tab to always get upright ones, which then only stand on the ground and on level faces. Turned cylinders
 can be cut like others.
 

@@ -106,12 +106,39 @@ it('adds a cylinder at a right angle to the round side of another one, if it is 
   expect(block().rotation).toEqual([90, 61.875, 0]);
 });
 
-it('keeps cylinders upright if they do not follow faces, and always blocks', async () => {
+it.each<[string, Vec3, Vec3, Vec3]>([
+  // The height is 3 m, away from the face, and the other two sizes are 2 m and 1 m.
+  ['right', [1, 0, 0], [6.5, 4, 4.5], [3, 2, 1]],
+  ['left', [-1, 0, 0], [3.5, 4, 4.5], [3, 2, 1]],
+  ['front', [0, 0, 1], [4.5, 4, 6.5], [1, 2, 3]],
+  ['back', [0, 0, -1], [4.5, 4, 3.5], [1, 2, 3]],
+  ['top', [0, 1, 0], [4.5, 5, 5], [1, 3, 2]],
+  ['bottom', [0, -1, 0], [4.5, 2, 5], [1, 3, 2]],
+])('adds an upright block on the %s of something', async (_, normal, position, scale) => {
+  // In cells of 0.5 m, from the face at 5 m.
+  const to: Vec3 =
+    normal[1] !== 0 ? [4.9, 5, 5.9] : normal[0] !== 0 ? [5, 5.9, 4.9] : [4.9, 5.9, 5];
+  const from: Vec3 =
+    normal[1] !== 0 ? [4.1, 5, 4.1] : normal[0] !== 0 ? [5, 4.1, 4.1] : [4.1, 4.1, 5];
+  await drag('block', from, to, { id: 'something', normal });
+  expect(block()).toMatchObject({ position, rotation: [0, 0, 0] });
+  expect(pieces()[0]!.scale).toEqual(scale);
+});
+
+it('turns a block like the wall or slope that it is on', async () => {
+  await drag('block', [0, 1, 0], [0, 1, 0], { id: 'something', normal: [0.5, 0, Math.sqrt(0.75)] });
+  expect(block().rotation).toEqual([0, 30, 0]);
+  expect(pieces()[0]!.scale).toEqual([0.5, 0.5, 3]);
+  await drag('block', [0, 1, 0], [0, 1, 0], { id: 'something', normal: [0, 0.8, 0.6] });
+  expect(block().rotation).toEqual([36.87, 0, 0]);
+});
+
+it('keeps blocks and cylinders upright if they do not follow faces', async () => {
   const wall = { id: 'something', normal: [1, 0, 0] as Vec3 };
-  await drag('block', [0, 0, 0], [0, 0, 0], wall);
-  expect(block().rotation).toEqual([0, 0, 0]);
   fake = createFakeEasel({ followFaces: false });
   activate(fake.easel);
+  await drag('block', [0, 0, 0], [0, 0, 0], wall);
+  expect(block()).toMatchObject({ position: [0.25, 0, 0.25], rotation: [0, 0, 0] });
   await drag('cylinder', [0, 0, 0], [1, 0, 0], wall);
   expect(block()).toMatchObject({ position: [0, 0, 0], rotation: [0, 0, 0] });
 });

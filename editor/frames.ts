@@ -1,4 +1,4 @@
-import { round } from './boxes';
+import { boundsOf, round, type Box } from './boxes';
 import type { Vec3 } from './easel';
 
 /**
@@ -22,7 +22,11 @@ export function frameOn([x, y, z]: Readonly<Vec3>): Frame {
   // Normals have tiny errors, which would turn something on level ground.
   const degrees = (angle: number): number => Math.round((angle * 180e3) / Math.PI) / 1e3 + 0;
   const pitch = degrees(Math.atan2(Math.hypot(x, z), y));
-  const yaw = pitch % 180 === 0 ? 0 : degrees(Math.atan2(x, z));
+  return turnedFrame(pitch, pitch % 180 === 0 ? 0 : degrees(Math.atan2(x, z)));
+}
+
+/** @param pitch Around X, and then `yaw` around Y, in degrees. */
+function turnedFrame(pitch: number, yaw: number): Frame {
   const [sinP, cosP] = [Math.sin((pitch * Math.PI) / 180), Math.cos((pitch * Math.PI) / 180)];
   const [sinY, cosY] = [Math.sin((yaw * Math.PI) / 180), Math.cos((yaw * Math.PI) / 180)];
   const axes: Vec3[] = [
@@ -43,3 +47,22 @@ export function frameOn([x, y, z]: Readonly<Vec3>): Frame {
 
 /** The frame of the ground, which is the world itself. */
 export const LEVEL = frameOn([0, 1, 0]);
+
+/**
+ * The same box in a frame of which Y goes up, and that is turned as little as possible. So a block that
+ * is dragged on a wall or a ceiling has its height along Y, like one on the ground. What is on a slope
+ * stays tilted.
+ */
+export function upright(box: Box, frame: Frame): { box: Box; frame: Frame } {
+  const [pitch, yaw] = frame.rotation;
+  if (pitch % 90 !== 0) return { box, frame };
+  const turned = turnedFrame(0, round(((yaw % 90) + 90) % 90));
+  const [a, b] = [box.min, box.max].map((corner) => turned.fromWorld(frame.toWorld(corner)));
+  return {
+    box: boundsOf([
+      { min: a!, max: a! },
+      { min: b!, max: b! },
+    ]),
+    frame: turned,
+  };
+}

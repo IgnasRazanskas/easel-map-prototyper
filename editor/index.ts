@@ -39,7 +39,7 @@ import type {
   Vec3,
 } from './easel';
 import { createEdits, type Piece } from './edits';
-import { frameOn, LEVEL, type Frame } from './frames';
+import { frameOn, LEVEL, upright, type Frame } from './frames';
 import { BLOCK, colliderOf, isPiece, rendererOf, SLOPE, STAIRS, withoutSize } from './pieces';
 import { mountProperties } from './properties';
 import { addPrototype } from './prototype';
@@ -103,7 +103,7 @@ export function activate(easel: Easel): void {
     /** False in what was saved before there was a prototype material, when `material` was empty. */
     knowsPrototype: false,
     collision: true,
-    /** Whether cylinders point away from the face that they are dragged on, and not always up. */
+    /** Whether blocks and cylinders point away from the face that they are dragged on, and not always up. */
     followFaces: true,
     /** Of stairs and slopes that are dragged straight, from side to side. */
     width: 2,
@@ -512,8 +512,6 @@ export function activate(easel: Easel): void {
     shortcut: string;
     hint: string;
     round: Axis | null;
-    /** Whether it can also stand on walls and such, if the user wants that. */
-    canFollowFaces: boolean;
     /** From where to where it goes on X and Z, if it is dragged between two places. */
     rangeOf(start: Vec3, end: Vec3): readonly [[number, number], [number, number]];
     sizeText(size: Vec3): string;
@@ -521,13 +519,19 @@ export function activate(easel: Easel): void {
     /** Where the drag started and is now in the frame of the floor, or the place under the mouse. */
     let floor: { frame: Frame; start: Vec3; end: Vec3; isDragged: boolean } | null = null;
     const place = (pointer: ToolPointer, isDragged: boolean): void => {
-      const under = floorUnder(pointer, tool.canFollowFaces && settings.followFaces);
+      const under = floorUnder(pointer, settings.followFaces);
       floor = under && { ...under, end: under.start, isDragged };
     };
-    const newSolid = (start: Vec3, end: Vec3, height: number): Solid => {
+    const newSolid = (
+      { frame, start, end }: { frame: Frame; start: Vec3; end: Vec3 },
+      height: number,
+    ): { solid: Solid; frame: Frame } => {
+      const { round } = tool;
       const [[minX, maxX], [minZ, maxZ]] = tool.rangeOf(start, end);
       const box: Box = { min: [minX, start[1], minZ], max: [maxX, start[1] + height, maxZ] };
-      return { box, round: tool.round };
+      // The axis of a cylinder has to stay along Y.
+      const placed = round === null ? upright(box, frame) : { box, frame };
+      return { solid: { box: placed.box, round }, frame: placed.frame };
     };
     sceneView.addTool({
       ...tool,
@@ -552,17 +556,16 @@ export function activate(easel: Easel): void {
       },
       pointerUp: () => {
         if (!floor) return;
-        const { frame, start, end } = floor;
+        const { solid, frame } = newSolid(floor, settings.height);
         floor = null;
-        const placed = newSolid(start, end, settings.height);
-        addBlock(tool.title, [placed], { frame }).catch(tell);
+        addBlock(tool.title, [solid], { frame }).catch(tell);
       },
       cancel: () => (floor = null),
       deactivate: () => (floor = null),
       draw: (draw) => {
         if (!floor) return;
-        const { frame, start, end, isDragged } = floor;
-        const solid = newSolid(start, end, isDragged ? settings.height : 0);
+        const { isDragged } = floor;
+        const { solid, frame } = newSolid(floor, isDragged ? settings.height : 0);
         for (const [from, to] of linesOf(solid)) {
           draw.line(frame.toWorld(from), frame.toWorld(to), BLUE);
         }
@@ -580,9 +583,8 @@ export function activate(easel: Easel): void {
     title: 'Block',
     icon: BLOCK_ICON,
     shortcut: 'B',
-    hint: 'Drag on the ground or on top of something to add a block, and turn the wheel meanwhile to change its height. Esc stops.',
+    hint: 'Drag on the ground or on any side of something to add a block, and turn the wheel meanwhile to change its height. Esc stops.',
     round: null,
-    canFollowFaces: false,
     rangeOf: (start, end) => [
       cellRange(start[0], end[0], settings.grid),
       cellRange(start[2], end[2], settings.grid),
@@ -597,7 +599,6 @@ export function activate(easel: Easel): void {
     shortcut: 'C',
     hint: 'Drag from the middle to the edge, on the ground or on a side of something, to add a cylinder, and turn the wheel meanwhile to change its height. Esc stops.',
     round: 1,
-    canFollowFaces: true,
     rangeOf: (start, end) => circleRange(start, end, [0, 2], settings.grid),
     sizeText: ([width, height]) => `⌀ ${width} × ${height}`,
   });
@@ -925,9 +926,9 @@ export function activate(easel: Easel): void {
           tip: 'Gives new blocks, cylinders, stairs and slopes colliders',
           onChange: (collision) => change({ collision }),
         }).element,
-        ui.checkbox('Cylinders Follow Faces', {
+        ui.checkbox('Follow Faces', {
           value: settings.followFaces,
-          tip: 'Turns new cylinders to where the face under the mouse points, so on a wall they go sideways. Otherwise they always stand upright.',
+          tip: 'New blocks and cylinders stick out of the face under the mouse, so on a wall they go sideways. Otherwise they only stand on the ground and on level faces.',
           onChange: (followFaces) => change({ followFaces }),
         }).element,
       );
