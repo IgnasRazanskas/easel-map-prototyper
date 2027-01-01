@@ -44,7 +44,7 @@ it('makes the empty parent of blocks one mesh, with a slot for each material', a
     },
   ]);
   scene.select([house!]);
-  await fake.commands.get('combine')!.run();
+  await fake.commands.get('combine')!.run({ parent: null });
 
   const [{ path, mesh }] = fake.written as [(typeof fake.written)[0]];
   expect(path).toBe('map-prototyper/House 1.mesh.glb');
@@ -70,7 +70,7 @@ it('is static if everything in it was', async () => {
     ];
     const [house] = scene.create([{ name: 'House', children }]);
     scene.select([house!]);
-    await fake.commands.get('combine')!.run();
+    await fake.commands.get('combine')!.run({ parent: null });
     expect(scene.get(house!)).toMatchObject({ children: [], static: isStatic });
   }
 });
@@ -82,7 +82,7 @@ it('puts several blocks in the last one that was selected, and keeps where they 
     block('B', null, { position: [1, 0, 0], scale: [1, 2, 1] }),
   ]);
   scene.select(ids);
-  await fake.commands.get('combine')!.run();
+  await fake.commands.get('combine')!.run({ parent: null });
   expect(scene.objects().map(({ id }) => id)).toEqual([ids[1]]);
   expect(scene.get(ids[1]!)).toMatchObject({ position: [1, 0, 0], scale: [1, 2, 1] });
   // A from -1.5 to -0.5 and B from -0.5 to 0.5, 1 m and 2 m high, in the space of B.

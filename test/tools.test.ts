@@ -164,7 +164,7 @@ it('makes a pipe of a cylinder, with a hole in its side, and fills it again', as
 
   scene.select([block().id]);
   expect(fake.commands.get('fill')!.enabled!()).toBe(true);
-  await fake.commands.get('fill')!.run();
+  await fake.commands.get('fill')!.run({ parent: null });
   expect(pieces()).toMatchObject([{ scale: [2, 3, 2], tags: ['map-cylinder'] }]);
   expect(pieces()[0]!.components[1]).toEqual({ type: 'collider', shape: 'cylinder', height: 1 });
   expect(fake.commands.get('fill')!.enabled!()).toBe(false);
@@ -185,7 +185,7 @@ it('cuts round holes in a wall, which share a mesh, and only makes one of what i
   expect(pieces().filter((piece) => !isCube(piece))).toHaveLength(2);
   expect(fake.written).toHaveLength(1);
 
-  await fake.commands.get('fill')!.run();
+  await fake.commands.get('fill')!.run({ parent: null });
   expect(pieces()).toMatchObject([{ position: [0, 1.5, 0], scale: [4, 3, 0.5], tags: [] }]);
 });
 
@@ -205,7 +205,7 @@ it('combines a turned pipe with the wall that it touches', async () => {
   await drag('block', [1.1, 0, -0.9], [1.9, 0, 0.9]);
   scene.update([{ id: pipe, rotation: [0, 90, 0] }]);
   scene.select([pipe, block().id]);
-  await fake.commands.get('combine')!.run();
+  await fake.commands.get('combine')!.run({ parent: null });
   const { path, mesh } = fake.written.at(-1)!;
   expect(path).toBe('map-prototyper/Block.mesh.glb');
   expect(Array.from(mesh.positions).every(Number.isFinite)).toBe(true);

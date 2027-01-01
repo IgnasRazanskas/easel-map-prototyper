@@ -35,19 +35,31 @@ export interface Added {
 }
 
 export interface Easel {
-  /** Goes up when something is added to this API. */
-  readonly apiVersion: 1;
+  /**
+   * The version of this API. It goes up when something is added, and nothing is taken away. It is 1
+   * for a package without `easel.api` in its `package.json`.
+   */
+  readonly apiVersion: number;
   readonly package: PackageAbout;
+  readonly packages: Packages;
   readonly views: Views;
   readonly sceneView: SceneView;
   readonly scene: SceneAccess;
   readonly inspector: InspectorAccess;
   readonly commands: Commands;
   readonly assets: Assets;
+  readonly files: Files;
+  readonly programs: Programs;
+  readonly consoles: Consoles;
+  readonly play: Play;
+  readonly build: Build;
+  readonly ai: Ai;
   readonly ui: Ui;
   readonly storage: Storage;
   /** Shows a message in the corner of the window for a few seconds. */
   notify(message: string): void;
+  /** Says something in a dialog. Resolves once the user closed it. */
+  alert(message: string, options?: { detail?: string }): Promise<void>;
   /** Asks a question in a dialog. Resolves to true if the user agrees. */
   confirm(question: string, options?: { detail?: string; accept?: string }): Promise<boolean>;
   /** Calls back when the package stops, for what it did outside of this API. */
@@ -62,6 +74,63 @@ export interface PackageAbout {
   readonly version: string;
   /** The address of a file in the package, for images, `fetch` and so on. */
   url(path: string): string;
+  /** Where a file of the package is on this computer, for a program that reads or runs it. */
+  file(path: string): string;
+}
+
+/**
+ * The packages that the project links, this one included. A package that others build on finds out here
+ * what they bring for it, so it does not have to know them.
+ */
+export interface Packages {
+  /** Each comes after those that it needs. */
+  linked(): LinkedPackage[];
+  /**
+   * Called when something in {@link linked} is different: a package was added, removed or updated, its
+   * components changed, or the user allowed it something. Changes of its other files are not told.
+   */
+  onChange(listener: () => void): Added;
+  /**
+   * Every file in a folder of a package and in those in it, with paths relative to the package. None if
+   * there is no such folder. It needs `"files"` in `easel.uses`, like {@link Files}.
+   */
+  list(name: string, folder?: string): Promise<{ readonly path: string; readonly size: number }[]>;
+  /** Reads a file of a package. It needs `"files"` too. */
+  readText(name: string, path: string): Promise<string>;
+}
+
+export interface LinkedPackage {
+  readonly name: string;
+  readonly title: string;
+  /** From `package.json`. Empty without one. */
+  readonly version: string;
+  /** Where it is on this computer, with forward slashes. Null if it is not there. */
+  readonly folder: string | null;
+  /** The names of the packages that it needs, also of those that it works without. */
+  readonly needs: readonly string[];
+  /**
+   * What of `easel.uses` in its `package.json` the user allowed. Look for `"programs"` before you
+   * compile or run code of another package.
+   */
+  readonly can: readonly PackageUse[];
+  /** What of it the user did not allow, or was not asked about yet. */
+  readonly wants: readonly PackageUse[];
+  /** The types of components that it adds, as in the files of its `components/` folder. */
+  readonly components: readonly PackageComponent[];
+}
+
+export type PackageUse = 'programs' | 'files' | 'build' | 'ai';
+
+export interface PackageComponent {
+  /** As in saved scenes, such as `inventory:item`. */
+  readonly type: string;
+  readonly title: string;
+  /** What scripts find it by: `entity.<property>`. */
+  readonly property: string;
+  /** Each has a `name`, a `type`, and what else its file says, such as `default`. */
+  readonly fields: readonly ({ readonly name: string; readonly type: string } & Readonly<
+    Record<string, unknown>
+  >)[];
 }
 
 // --- Panels ---------------------------------------------------------------------------------------
@@ -75,7 +144,6 @@ export type PanelName =
   | 'animGraph'
   | 'versionControl'
   | 'claude'
-  | 'serverConsole'
   | 'console';
 
 export interface Views {
@@ -356,8 +424,20 @@ export interface InspectorSectionOptions {
 // --- Commands -------------------------------------------------------------------------------------
 
 export interface Commands {
-  /** Adds a command to the Packages menu of the window. */
-  add(command: CommandOptions): Added;
+  /** Adds a command to a menu, and to Find Action. What it returns can change it later. */
+  add(command: CommandOptions): Command;
+}
+
+/** A command that was added. Everything here can be set at any time, and shows right away. */
+export interface Command extends Added {
+  title: string;
+  tip: string;
+  /** For a command that switches something: whether it is on, which its button in the toolbar shows. */
+  isActive: boolean;
+  /** Whether it does something that takes a while, which its button in the toolbar shows. */
+  isBusy: boolean;
+  /** Whether it is left out of menus and the toolbar, while there is nothing to use it for. */
+  isHidden: boolean;
 }
 
 export interface CommandOptions {
@@ -365,11 +445,31 @@ export interface CommandOptions {
   title: string;
   /** Such as `'Ctrl+Alt+B'`. Ctrl is Cmd on macOS. Shortcuts of Easel itself go first. */
   shortcut?: string;
+  /**
+   * Where it is: in the **Packages** menu of the window, which is the default, in its **File** menu, or
+   * in the **+** menu of the Hierarchy for what adds objects to the scene. `'none'` is for a button in
+   * the toolbar that needs no menu.
+   */
+  menu?: 'packages' | 'file' | 'create' | 'none';
   /** Also adds it to the menu of a right-click on objects, in the Scene view and the Hierarchy. */
   forObjects?: boolean;
+  /** Also adds a button with the icon to the toolbar, beside Play. Those of one package are joined. */
+  toolbar?: boolean;
+  /** More about it, shown while the mouse is over its button in the toolbar. */
+  tip?: string;
+  /** For the **+** menu and the toolbar. `gameObject` by default. */
+  icon?: Icon;
   /** Whether it can be used now. Always by default. */
   enabled?(): boolean;
-  run(): void | Promise<void>;
+  run(target: CommandTarget): void | Promise<void>;
+}
+
+export interface CommandTarget {
+  /**
+   * The id of the object that a new one goes into, if the user right-clicked one and chose the command
+   * among what adds objects. Null everywhere else.
+   */
+  readonly parent: string | null;
 }
 
 // --- Files ----------------------------------------------------------------------------------------
@@ -403,6 +503,387 @@ export interface MeshData {
   slots?: ArrayLike<number>;
 }
 
+/**
+ * Files of the project outside of `public/`, such as settings of a tool, or a template that a package
+ * comes with. Paths are relative to the project. It needs `"files"` in `easel.uses` of the
+ * `package.json`, which the user has to allow.
+ */
+export interface Files {
+  /**
+   * Every file in a folder and in those in it, without `node_modules`. The project by default.
+   * @param options.deep False for only the files right in the folder.
+   */
+  list(
+    folder?: string,
+    options?: { deep?: boolean },
+  ): Promise<{ readonly path: string; readonly size: number }[]>;
+  read(path: string): Promise<Uint8Array>;
+  readText(path: string): Promise<string>;
+  /** Writes a file, and its folders. Undo does not take it back. */
+  write(path: string, contents: string | Uint8Array): Promise<void>;
+  /** Moves a file or folder to the Recycle Bin or Trash. */
+  remove(path: string): Promise<void>;
+  /**
+   * Called each time Easel has read the project again, as any file can be another one then: when the user
+   * comes back to its window, and after Git, the AI or a package changed something. It does not tell
+   * which files changed, if any, so look only at those that matter.
+   */
+  onChange(listener: () => void): Added;
+  /**
+   * Copies a folder of the package to the project. Files that someone made or changed stay as they are,
+   * unless `replace` is true, so it can be called again to get those of a newer version of the package.
+   * Links, `node_modules` and folders with a `CACHEDIR.TAG`, such as the `target` of Cargo, are left out.
+   */
+  install(options: InstallOptions): Promise<InstallResult>;
+}
+
+export interface InstallOptions {
+  /** The folder in the package. */
+  from: string;
+  /** The name of the linked package that has the folder. This package by default. */
+  package?: string;
+  /** The folder in the project, which is made if needed. The project itself by default. */
+  to?: string;
+  /** Also replaces files that someone made or changed. Only for folders that nobody should change. */
+  replace?: boolean;
+}
+
+/** Paths in the project. Files that were the same already are in none of the lists. */
+export interface InstallResult {
+  /** Those that were not there. */
+  readonly added: readonly string[];
+  /** Those that are newer now: nobody changed them, or `replace` was true. */
+  readonly updated: readonly string[];
+  /** Those that were left alone, because someone made or changed them. */
+  readonly kept: readonly string[];
+}
+
+// --- Programs -------------------------------------------------------------------------------------
+
+/**
+ * Runs programs on the computer of the user. It needs `"programs"` in `easel.uses` of the
+ * `package.json`, which the user has to allow.
+ */
+export interface Programs {
+  /**
+   * Where a program such as `cargo` is, on the PATH or where installers put it. Null if it is not on
+   * this computer.
+   */
+  find(name: string): Promise<string | null>;
+  /**
+   * Runs a program to its end. Rejects if it cannot be started or was stopped with `signal`, but not
+   * if it fails: `problem` tells that.
+   */
+  run(options: RunOptions): Promise<RunResult>;
+  /**
+   * Starts a program that goes on in the background, also when the code of the package or the window
+   * starts again. It ends when the project or Easel is closed, or the package is removed or turned
+   * off, with every program that it started itself.
+   */
+  start(options: StartOptions): Promise<Program>;
+  /** A program that was started before, also if it has ended by now. */
+  get(id: string): Promise<Program | null>;
+}
+
+export interface ProgramOptions {
+  /**
+   * The name of a program on the PATH, or a path: absolute, or relative to the project with a slash in
+   * it. Never a command line.
+   */
+  command: string;
+  /** Each reaches the program as it is, also with spaces and quotes in it. */
+  args?: readonly string[];
+  /** The folder it runs in, relative to the project or absolute. The project by default. */
+  folder?: string;
+  /** Added to the environment. */
+  env?: Readonly<Record<string, string>>;
+  /** Called with what it prints, a few times a second at most. */
+  onOutput?: (text: string, isError: boolean) => void;
+}
+
+export interface RunOptions extends ProgramOptions {
+  /** What it can read from its input. Nothing by default. */
+  input?: string;
+  /** Stops it. */
+  signal?: AbortSignal;
+}
+
+export interface RunResult {
+  /** 0 if it succeeded, as programs have it. Null if something else ended it. */
+  readonly exitCode: number | null;
+  /** Why it did not succeed, such as `It ended with the code 1.` Null if it did. */
+  readonly problem: string | null;
+  /** What it printed, without what it printed as errors. */
+  readonly output: string;
+  readonly errors: string;
+}
+
+export interface StartOptions extends ProgramOptions {
+  /** Letters, digits, `-` and `_`. Only one with this id can run at a time. */
+  id: string;
+}
+
+export interface Program {
+  readonly id: string;
+  readonly isRunning: boolean;
+  /** Null while it runs, and if it was stopped. */
+  readonly exitCode: number | null;
+  /** Why it ended by itself. Null while it runs, if it was stopped, and if it succeeded. */
+  readonly problem: string | null;
+  /** The last 50,000 characters that it printed. */
+  readonly output: readonly { readonly text: string; readonly isError: boolean }[];
+  /** Called with what it prints from now on. */
+  onOutput(listener: (text: string, isError: boolean) => void): Added;
+  /** Called when it ends, also if it is stopped. */
+  onEnd(listener: () => void): Added;
+  /** Writes to its input. */
+  write(text: string): Promise<void>;
+  /** Ends it, with all that it started. Resolves once it has ended. */
+  stop(): Promise<void>;
+}
+
+// --- Consoles -------------------------------------------------------------------------------------
+
+export interface Consoles {
+  /**
+   * Adds a panel with text, such as what a program prints. It does not open by itself: users get it with
+   * **Add Tab**, or the package shows it.
+   */
+  add(options: ConsoleOptions): OutputConsole;
+}
+
+export interface ConsoleOptions {
+  /** Letters, digits, `-` and `_`. It is a panel, so no view of the package can have the same. */
+  id: string;
+  title: string;
+  /** Whether it is also beside the messages of the game in Play windows. False by default. */
+  inPlay?: boolean;
+  /** Shown while there is no text. */
+  empty?: string;
+}
+
+/** Text and errors, of which the last 50,000 characters stay. */
+export interface OutputConsole extends Added {
+  /** Adds text as it is, also a part of a line. It can be passed on as `onOutput` of a program. */
+  readonly write: (text: string, isError?: boolean) => void;
+  /** Adds a line. */
+  readonly print: (line: string, isError?: boolean) => void;
+  clear(): void;
+  /**
+   * What is wrong now. It stays above the text, and in the Console of Easel, until it is null again.
+   * Games that show this console print it as an error.
+   */
+  problem: string | null;
+  /**
+   * What goes on now, such as `running on port 7777`. Play windows show it beside the title, instead of
+   * the problem.
+   */
+  status: string | null;
+  /** Can change, like {@link ConsoleOptions.inPlay}. */
+  inPlay: boolean;
+  /** Can change, like {@link ConsoleOptions.empty}. */
+  empty: string;
+  /**
+   * Shows what a program in the background printed and prints, and `program.problem` when it ends.
+   * Only one at a time.
+   */
+  follow(program: Program): void;
+  /** Opens the panel, or brings it to the front. */
+  show(): void;
+  readonly isShown: boolean;
+}
+
+// --- Play -----------------------------------------------------------------------------------------
+
+/** Takes part when the user presses Play. */
+export interface Play {
+  /** Whether a Play window is open. */
+  readonly isPlaying: boolean;
+  /**
+   * Called each time the user presses Play. The window opens at once, and its game starts when what
+   * this returns has resolved, or right away if the user does not want to wait. It also starts after
+   * an error, which it prints. Those of several packages run one after the other.
+   */
+  before(prepare: (start: PlayStart) => void | Promise<void>): Added;
+  /** Called when a Play window opens while there is no other, also if its game still waits. */
+  onStart(listener: () => void): Added;
+  /** Called when the last Play window is closed. */
+  onStop(listener: () => void): Added;
+}
+
+export interface PlayStart {
+  /**
+   * Aborted when nobody waits anymore: the user started the game without waiting, closed it, or pressed
+   * Play again, which calls `prepare` again once this one is over.
+   */
+  readonly signal: AbortSignal;
+  /** Shows in the window what it waits for, such as `Compiling…`. */
+  readonly message: (text: string) => void;
+}
+
+// --- The AI Code panel ----------------------------------------------------------------------------
+
+/**
+ * Gives the AI of the **AI Code** panel tools, next to those of Easel. It needs `"ai"` in `easel.uses`
+ * of the `package.json`, which the user has to allow.
+ */
+export interface Ai {
+  /**
+   * Adds a tool, which chats get from their next message on. What all tools of the package say about
+   * themselves can have 4,000 characters together, as it is a part of every chat.
+   */
+  addTool(tool: AiTool): Added;
+}
+
+export interface AiTool {
+  /** Lowercase letters, digits and `_`, such as `add_item`. The AI sees the package before it. */
+  name: string;
+  /** What the chat calls it for the user, such as `Add an item`. */
+  title: string;
+  /** Tells the AI what it does and when to use it. */
+  description: string;
+  /** What it is called with. Easel checks it before `run`. */
+  input?: readonly AiToolInput[];
+  /**
+   * True for a tool that changes nothing. After others, Easel saves the open scene and prefab and
+   * clears the undo history, as after its own tools.
+   */
+  readOnly?: boolean;
+  /**
+   * Does it. What it returns goes to the AI: a text, or anything else as JSON. The message of an error
+   * does too, so it should say what to do instead. It has five minutes, and other tools wait for it.
+   * @param options.signal Aborted when nobody waits for the result anymore.
+   */
+  run: (input: AiToolValues, options: { readonly signal: AbortSignal }) => unknown;
+}
+
+export interface AiToolInput {
+  name: string;
+  type: 'string' | 'number' | 'boolean';
+  /** Tells the AI what it is. */
+  description: string;
+  /** True for a list of these. */
+  array?: boolean;
+  /** The only texts there are. */
+  options?: readonly string[];
+  min?: number;
+  max?: number;
+  /** True if it can be left out. It is not in the values then. */
+  optional?: boolean;
+}
+
+/** By the names in `input`. Their types were checked, so use them as what they are. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AiToolValues = Readonly<Record<string, any>>;
+
+// --- Build Game -----------------------------------------------------------------------------------
+
+/**
+ * Takes part in **Build Game**. It needs `"build"` in `easel.uses` of the `package.json`, which the
+ * user has to allow.
+ */
+export interface Build {
+  /**
+   * Adds a step, which gets a switch and its options in the dialog. Steps run in the order they were
+   * added, one after the other. An error in one stops the build, and leaves the last build as it is.
+   */
+  addStep(step: BuildStep): Added;
+}
+
+export interface BuildStep {
+  /** Letters, digits, `-` and `_`. Easel remembers the choices of the user by it. */
+  id: string;
+  title: string;
+  /** What it does, below the title. */
+  description?: string;
+  /** Beside the title. A piece of a puzzle by default. */
+  icon?: Icon;
+  /**
+   * The folder that `run` fills, relative to the project, such as `build/levels`. The user can choose
+   * another one. Without it, what `run` makes becomes part of the game.
+   */
+  folder?: string;
+  /** Whether it is on until the user turns it off. True by default. */
+  on?: boolean;
+  options?: readonly BuildOption[];
+  /**
+   * Called before anything is built, for files that the game needs. Can return the names of files that
+   * only the package knows of, or texts with them, so that they are not left out as unused.
+   */
+  prepare?: (start: BuildStart) => BuildNeeds | Promise<BuildNeeds>;
+  /**
+   * Called with the finished game, before it replaces the last build. A step with a `folder` can return a
+   * few words about what it made, such as `For Windows and Linux`. The result and the history show them.
+   */
+  run?: (build: BuiltGame) => void | string | Promise<void | string>;
+}
+
+export type BuildNeeds = void | string | readonly string[];
+
+/** A choice for the user, which is written like a field of a component. */
+export interface BuildOption {
+  /** What it is called in `options` of the build. */
+  name: string;
+  type: 'boolean' | 'number' | 'string';
+  /** Made of the name by default. */
+  title?: string;
+  /** Shown when the mouse is over it. */
+  description?: string;
+  /** `false`, `0`, an empty text or the first of `options` by default. */
+  default?: boolean | number | string;
+  /** The only values there are, for a text or number. */
+  options?: readonly (string | number | { value: string | number; label: string })[];
+  placeholder?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+}
+
+export interface BuildStart {
+  /** Such as `1.4.0`. */
+  readonly version: string;
+  /** Whether files should be small rather than easy to read. */
+  readonly minify: boolean;
+  /** The scenes in the build, relative to `public`, such as `scenes/Main.scene.json`. */
+  readonly scenes: readonly string[];
+  readonly startScene: string | null;
+  /** What the user chose, by the names of the options. */
+  readonly options: Readonly<Record<string, boolean | number | string>>;
+  /** Aborted when the user cancels the build. Nothing that the step does counts after that. */
+  readonly signal: AbortSignal;
+  /**
+   * Shows what the step does.
+   * @param part How much of it is done, from 0 to 1. Leave it out if nobody knows.
+   */
+  readonly progress: (message: string, part?: number) => void;
+  /** Tells the user about something that did not work, though the build goes on. */
+  readonly warn: (message: string) => void;
+}
+
+export interface BuiltGame extends BuildStart {
+  readonly game: BuildFolder;
+  /** An empty folder for what the step makes. */
+  readonly output: BuildOutput;
+}
+
+/** A folder that is only there during the step. Paths in it have forward slashes. */
+export interface BuildFolder {
+  /** Where it is on this computer, for a program. */
+  readonly path: string;
+  readonly list: () => Promise<{ readonly path: string; readonly size: number }[]>;
+  readonly read: (path: string) => Promise<Uint8Array>;
+  readonly readText: (path: string) => Promise<string>;
+}
+
+export interface BuildOutput extends BuildFolder {
+  readonly write: (path: string, contents: string | Uint8Array) => Promise<void>;
+  /**
+   * Copies a file or folder.
+   * @param from Relative to the project, or absolute in the project, the package or the build.
+   */
+  readonly copy: (from: string, to: string) => Promise<void>;
+}
+
 // --- Controls -------------------------------------------------------------------------------------
 
 /** The name of an icon of Easel, or the markup of one: 16 by 16, and with `currentColor`. */
@@ -430,7 +911,9 @@ export type IconName =
   | 'pause'
   | 'lock'
   | 'back'
-  | 'more';
+  | 'more'
+  | 'server'
+  | 'output';
 
 /** An input with its label. */
 export interface Control<T> {
